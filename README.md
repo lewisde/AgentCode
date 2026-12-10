@@ -1,0 +1,2 @@
+# SlateD
+Agentic Text Editor
