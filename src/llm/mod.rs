@@ -77,7 +77,7 @@ impl Drop for AbortOnDrop {
     }
 }
 
-/// InkStone's default endpoint: an Ollama install on the local machine.
+/// AgenctCode's default endpoint: an Ollama install on the local machine.
 pub const DEFAULT_BASE_URL: &str = "http://localhost:11434/v1";
 
 /// Local AI configuration, stored under `Settings::ai`.

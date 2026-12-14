@@ -17,7 +17,7 @@ pub(super) fn test_dir(name: &str) -> PathBuf {
     // directory and delete each other's files mid-test. storage.rs had that bug.
     static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let dir = std::env::temp_dir().join(format!(
-        "inkstone-ui-{}-{name}-{}",
+        "agentcode-ui-{}-{name}-{}",
         std::process::id(),
         CALLS.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
     ));
@@ -384,7 +384,7 @@ fn theme_name(cx: &mut TestAppContext) -> String {
 fn theme_and_font_settings_apply_and_persist(cx: &mut TestAppContext) {
     let dir = test_dir("appearance");
     let (_, workspace) = open_workspace(cx, &dir);
-    assert_eq!(theme_name(cx), "InkStone Dark");
+    assert_eq!(theme_name(cx), "Adventure");
 
     cx.update(|cx| {
         workspace.update(cx, |workspace, cx| {
@@ -409,9 +409,9 @@ fn theme_and_font_settings_apply_and_persist(cx: &mut TestAppContext) {
             workspace.update_appearance(cx, |settings| settings.theme = None)
         })
     });
-    assert_eq!(theme_name(cx), "InkStone Dark");
+    assert_eq!(theme_name(cx), "Adventure");
     let (_, _) = open_workspace(cx, &dir);
-    assert_eq!(theme_name(cx), "InkStone Dark");
+    assert_eq!(theme_name(cx), "Adventure");
 }
 
 #[gpui::test]
@@ -535,7 +535,7 @@ fn switching_themes_changes_syntax_and_palette_colors(cx: &mut TestAppContext) {
         })
     };
 
-    let inkstone = snapshot(cx);
+    let agentcode = snapshot(cx);
     cx.update(|cx| {
         workspace.update(cx, |workspace, cx| {
             workspace.update_appearance(cx, |settings| settings.theme = Some("Gruvbox Dark".into()))
@@ -544,8 +544,8 @@ fn switching_themes_changes_syntax_and_palette_colors(cx: &mut TestAppContext) {
     let gruvbox = snapshot(cx);
 
     assert_eq!(gruvbox.0, "Gruvbox Dark");
-    assert_ne!(inkstone.1, gruvbox.1);
-    assert_ne!(inkstone.2, gruvbox.2);
+    assert_ne!(agentcode.1, gruvbox.1);
+    assert_ne!(agentcode.2, gruvbox.2);
 }
 
 #[gpui::test]

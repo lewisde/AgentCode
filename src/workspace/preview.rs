@@ -6,7 +6,7 @@ use gpui_component::{ActiveTheme as _, v_flex};
 use super::buffer::BufferId;
 use super::{KEY_CONTEXT, Workspace};
 
-actions!(inkstone, [TogglePreview]);
+actions!(agentcode, [TogglePreview]);
 
 pub(super) fn init(cx: &mut App) {
     cx.bind_keys([crate::kb(

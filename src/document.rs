@@ -256,7 +256,7 @@ fn write_replacing(
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no file name"))?;
     // Unique per save, since two saves of one file can be in flight at once.
     let tmp = dir.join(format!(
-        ".{}.inkstone-{}-{}",
+        ".{}.agentcode-{}-{}",
         name.to_string_lossy(),
         std::process::id(),
         NEXT.fetch_add(1, Ordering::Relaxed)
@@ -310,7 +310,7 @@ mod tests {
     use super::*;
 
     fn temp_file(name: &str, bytes: &[u8]) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("inkstone-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("agentcode-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join(name);
         std::fs::write(&path, bytes).unwrap();
@@ -348,7 +348,8 @@ mod tests {
 
     /// An empty folder of its own, so one test's temp files can't show up in another's.
     fn save_dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("inkstone-save-{}-{name}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("agentcode-save-{}-{name}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir

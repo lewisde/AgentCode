@@ -8,7 +8,7 @@ use crate::line_ops::{self, Case, LineEdit};
 use crate::theme::{MAX_EDITOR_FONT_SIZE, MIN_EDITOR_FONT_SIZE};
 
 actions!(
-    inkstone,
+    agentcode,
     [
         DuplicateLine,
         MoveLineUp,
@@ -193,7 +193,7 @@ impl Workspace {
         self.zoom_by(lines * WHEEL_ZOOM_STEP, cx);
     }
 
-    /// Zoom only lasts until InkStone closes; Settings holds the lasting font size.
+    /// Zoom only lasts until AgentCode closes; Settings holds the lasting font size.
     fn zoom_by(&mut self, step: f32, cx: &mut Context<Self>) {
         if step == 0. {
             return;

@@ -11,14 +11,11 @@ use crate::storage::Settings;
 pub use fonts::FontLists;
 pub use watcher::ThemeWatcher;
 
-pub const DEFAULT_THEME_NAME: &str = "InkStone Dark";
+pub const DEFAULT_THEME_NAME: &str = "Adventure";
 
-/// InkStone's own themes plus Kit's theme set (from gpui-kit v0.7.1, Apache-2.0),
+/// AgentCode's own themes plus Kit's theme set (from gpui-kit v0.7.1, Apache-2.0),
 /// embedded so every theme works with no files on disk.
 const BUNDLED: &[&str] = &[
-    include_str!("../../themes/inkstone.json"),
-    include_str!("../../themes/inkstone-blue.json"),
-    include_str!("../../themes/neon.json"),
     include_str!("../../themes/kit/adventure.json"),
     include_str!("../../themes/kit/alduin.json"),
     include_str!("../../themes/kit/asciinema.json"),
@@ -55,9 +52,9 @@ struct Baseline {
     shadow: bool,
 }
 
-/// Every theme InkStone knows about: the bundled set and the user's themes folder.
+/// Every theme AgentCode knows about: the bundled set and the user's themes folder.
 ///
-/// InkStone keeps this instead of using Kit's `ThemeRegistry::watch_dir`, because
+/// AgentCode keeps this instead of using Kit's `ThemeRegistry::watch_dir`, because
 /// a registry reload drops any theme that isn't a file in the watched folder.
 pub struct ThemeCatalog {
     bundled: Vec<Rc<ThemeConfig>>,
@@ -146,7 +143,7 @@ pub fn reload_custom(cx: &mut App) -> Vec<String> {
     errors
 }
 
-/// Applies the theme and font settings. An unknown theme name falls back to InkStone Dark.
+/// Applies the theme and font settings. An unknown theme name falls back to Adventure.
 /// The editor font size zoom stays within.
 pub const MIN_EDITOR_FONT_SIZE: f32 = 6.;
 pub const MAX_EDITOR_FONT_SIZE: f32 = 48.;
@@ -236,7 +233,7 @@ mod tests {
         // directory and delete each other's files mid-test.
         static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let dir = std::env::temp_dir().join(format!(
-            "inkstone-themes-{}-{name}-{}",
+            "agentcode-themes-{}-{name}-{}",
             std::process::id(),
             CALLS.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
         ));
@@ -257,8 +254,6 @@ mod tests {
             );
         }
         assert!(names.iter().any(|name| name == DEFAULT_THEME_NAME));
-        assert!(names.iter().any(|name| name == "InkStone Blue"));
-        assert!(names.iter().any(|name| name == "Neon"));
         assert!(names.iter().any(|name| name == "Catppuccin Mocha"));
         assert!(names.len() > 30);
     }

@@ -102,12 +102,15 @@ mod tests {
     fn finds_urls_without_trailing_punctuation_or_brackets() {
         let line = "See (https://github.com/lewisde/agentcode). Thanks";
         let (range, link) = at(line, "agentcode").unwrap();
-        assert_eq!(link, Link::Url("https://github.com/lewisde/agentcode".into()));
+        assert_eq!(
+            link,
+            Link::Url("https://github.com/lewisde/agentcode".into())
+        );
         assert_eq!(&line[range], "https://github.com/lewisde/agentcode");
 
-        let line = r#"<a https://github.com/lewisde/agentcode">"#;
+        let line = r#"<a href="https://github.com/lewisde/agentcode">"#;
         assert_eq!(
-            at(line, "example").unwrap().1,
+            at(line, "agentcode").unwrap().1,
             Link::Url("https://github.com/lewisde/agentcode".into())
         );
         assert_eq!(
@@ -123,8 +126,8 @@ mod tests {
             Link::Path("./src/main.rs".into())
         );
         assert_eq!(
-            at("cfg in ~/.config/inkstone.", "config").unwrap().1,
-            Link::Path("~/.config/inkstone".into())
+            at("cfg in ~/.config/agentcode.", "config").unwrap().1,
+            Link::Path("~/.config/agentcode".into())
         );
         assert_eq!(at("just words here", "words"), None);
         assert_eq!(at("https:// alone", "https"), None);

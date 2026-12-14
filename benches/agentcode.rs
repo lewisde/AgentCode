@@ -301,7 +301,7 @@ fn bench_line_ops(c: &mut Criterion) {
 }
 
 fn bench_file_search(c: &mut Criterion) {
-    let dir = std::env::temp_dir().join("inkstone-bench-file-search");
+    let dir = std::env::temp_dir().join("agentcode-bench-file-search");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let mut files = Vec::new();

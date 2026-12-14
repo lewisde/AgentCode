@@ -131,7 +131,7 @@ impl SessionWriter {
 
 impl Workspace {
     /// Reopens the last session and starts keeping it up to date, if
-    /// `restore_session` is on. Only called when InkStone starts without arguments.
+    /// `restore_session` is on. Only called when AgentCode starts without arguments.
     pub fn restore_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.settings.restore_session {
             return;

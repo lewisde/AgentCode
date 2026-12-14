@@ -56,10 +56,10 @@ mod tests {
     #[test]
     fn paths_under_home_start_at_tilde() {
         let home = Path::new("/home/pink");
-        let crumbs = crumbs(Path::new("/home/pink/code/inkstone"), Some(home));
-        assert_eq!(labels(&crumbs), ["~", "code", "inkstone"]);
+        let crumbs = crumbs(Path::new("/home/pink/code/agentcode"), Some(home));
+        assert_eq!(labels(&crumbs), ["~", "code", "agentcode"]);
         assert_eq!(crumbs[0].path, home);
-        assert_eq!(crumbs[2].path, Path::new("/home/pink/code/inkstone"));
+        assert_eq!(crumbs[2].path, Path::new("/home/pink/code/agentcode"));
     }
 
     #[test]

@@ -10,7 +10,7 @@ use super::Workspace;
 use super::buffer::BufferId;
 use crate::color_values::{self, ColorLine, ColorValue};
 
-actions!(inkstone, [EditColor, ToggleColorSwatches]);
+actions!(agentcode, [EditColor, ToggleColorSwatches]);
 
 /// Space between the end of a line and its first swatch.
 const LINE_GAP: f32 = 10.;

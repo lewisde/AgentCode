@@ -2,7 +2,7 @@
 name = "agentcode"
 version = "0.1.0"
 edition = "2024"
-description = "InkStone's feature set on plain GPUI, without the gpui-kit facade"
+description = "AgentCode's feature set on plain GPUI, without the gpui-kit facade"
 license = "Apache-2.0"
 authors = ["David E. Lewis <lewisde@gmail.com>"]
 publish = false

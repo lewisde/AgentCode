@@ -257,7 +257,7 @@ mod tests {
     use super::*;
 
     fn temp_repo(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("inkstone-git-{}-{name}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("agentcode-git-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
@@ -318,7 +318,7 @@ mod tests {
         }
         let dir = temp_repo("status");
         assert!(git(&dir, &["init", "-q"]));
-        assert!(git(&dir, &["config", "user.name", "InkStone Tests"]));
+        assert!(git(&dir, &["config", "user.name", "AgentCode Tests"]));
         assert!(git(&dir, &["config", "user.email", "tests@example.com"]));
         assert!(git(&dir, &["config", "core.autocrlf", "false"]));
         std::fs::create_dir_all(dir.join("src")).unwrap();

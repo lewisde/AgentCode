@@ -3,10 +3,9 @@ use std::borrow::Cow;
 use gpui::{AssetSource, Result, SharedString};
 use gpui_kit_assets::{Assets as ComponentAssets, icon_assets};
 
-// Lucide icons InkStone uses beyond Kit's default component set.
+// Lucide icons used by AgentCode.
 icon_assets!(ExtraIcons, [FilePlus, Save, Pilcrow, ReplaceAll, TextWrap]);
 
-/// Kit's default icons plus InkStone's extras.
 pub struct AppAssets;
 
 impl AssetSource for AppAssets {

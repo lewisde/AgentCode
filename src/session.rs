@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use crate::tab_color::TabColor;
 use crate::text_format::LineEnding;
 
-/// The open tabs and sidebar folder, saved to `~/.local/state/inkstone/session.json`
+/// The open tabs and sidebar folder, saved to `~/.local/state/agentcode/session.json`
 /// so the next launch without arguments picks up where this one stopped.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -82,7 +82,7 @@ mod tests {
 
     #[test]
     fn disk_changes_are_only_checked_for_edited_files() {
-        let dir = std::env::temp_dir().join(format!("inkstone-session-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("agentcode-session-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("watched.txt");
         std::fs::write(&path, "one").unwrap();

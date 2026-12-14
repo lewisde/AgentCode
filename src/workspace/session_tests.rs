@@ -9,7 +9,7 @@ use super::tests::{open_file, open_workspace, press, test_dir, type_text};
 use crate::session::Session;
 use crate::storage::Storage;
 
-/// Another InkStone window on the same storage, like the next launch. The app is
+/// Another AgentCode window on the same storage, like the next launch. The app is
 /// already initialized by the first `open_workspace`.
 fn relaunch(cx: &mut TestAppContext, dir: &Path) -> (AnyWindowHandle, Entity<Workspace>) {
     let storage = Storage::in_dir(dir);
@@ -128,7 +128,7 @@ fn a_launch_with_files_leaves_the_saved_session_alone(cx: &mut TestAppContext) {
     crate::storage::write_atomic(&storage.session_path(), &crate::storage::to_json(&saved))
         .unwrap();
 
-    // No `restore_session` call: this is `inkstone somefile`.
+    // No `restore_session` call: this is `AgentCode somefile`.
     let (handle, _) = open_workspace(cx, &dir);
     type_text(cx, handle, "other work");
     press(cx, handle, "secondary-q");

@@ -148,7 +148,7 @@ fn main() {
                 }
             };
 
-            // `inkstone a.md b.rs` opens each file in a tab, and a folder opens in the
+            // `AgentCode a.md b.rs` opens each file in a tab, and a folder opens in the
             // sidebar. A path that doesn't exist yet opens empty and is created on save.
             // With no arguments, the last session comes back instead.
             _ = window.update(cx, |_, window, cx| {

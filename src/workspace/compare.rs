@@ -9,7 +9,7 @@ use super::files::notify_error;
 use crate::diff;
 use crate::document::{self, Document};
 
-actions!(inkstone, [CompareWithDisk]);
+actions!(agentcode, [CompareWithDisk]);
 
 impl Workspace {
     pub(super) fn compare_with_disk(
@@ -33,7 +33,10 @@ impl Workspace {
             let (path, name) = (path.clone(), name.clone());
             async move {
                 let disk = document::load(&path)?;
-                let labels = (format!("{name} (on disk)"), format!("{name} (in InkStone)"));
+                let labels = (
+                    format!("{name} (on disk)"),
+                    format!("{name} (in AgentCode)"),
+                );
                 std::io::Result::Ok(diff::unified(&disk.text, &mine, &labels.0, &labels.1))
             }
         });

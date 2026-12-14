@@ -1,6 +1,6 @@
 use std::path::Path;
 
-/// A language InkStone knows how to label and, when its grammar is compiled in, highlight.
+/// A language AgentCode knows how to label and, when its grammar is compiled in, highlight.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Language {
     /// Name passed to the editor's highlighter, e.g. `"rust"`.

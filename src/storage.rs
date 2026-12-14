@@ -39,7 +39,7 @@ pub struct Settings {
     pub ai: crate::llm::AiSettings,
     /// How the title bar shows commands: icon buttons or a text menu bar.
     pub menu_style: MenuStyle,
-    /// Theme name; `None` means InkStone Dark.
+    /// Theme name; `None` means Adventure.
     pub theme: Option<String>,
     /// Font overrides; `None` keeps the theme's (or Kit's) default.
     pub ui_font: Option<String>,
@@ -102,7 +102,7 @@ pub enum MenuStyle {
     #[default]
     Text,
 }
-/// Things InkStone remembers between runs, saved under the platform's state directory.
+/// Things AgentCode remembers between runs, saved under the platform's state directory.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppState {
@@ -191,7 +191,7 @@ impl Storage {
         self.config_dir.join("settings.json")
     }
 
-    /// Custom theme files, hot-reloaded while InkStone runs.
+    /// Custom theme files, hot-reloaded while AgentCode runs.
     pub fn themes_dir(&self) -> PathBuf {
         self.config_dir.join("themes")
     }
@@ -219,7 +219,7 @@ impl Storage {
 }
 
 /// The app's folder under a platform base directory. Falls back to a per-user
-/// temp folder when the platform exposes no base, so InkStone never writes into
+/// temp folder when the platform exposes no base, so AgentCode never writes into
 /// the current working directory.
 fn app_dir(base: Option<PathBuf>) -> PathBuf {
     base.unwrap_or_else(std::env::temp_dir).join("agentcode")

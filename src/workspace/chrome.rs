@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_kit_assets::IconName as CatalogIcon;
-// `Rope` is ropey's own type, re-exported verbatim by gpui-base. InkStone does not depend on
+// `Rope` is ropey's own type, re-exported verbatim by gpui-base. AgentCode does not depend on
 // ropey directly: gpui-base and gpui-component both pin `=2.0.0-beta.1` by exact version,
 // and `RopeExt` is gpui-base's trait layered on top of ropey, not ropey's. Bumping gpui-kit
 // is the only thing that can move any of this. See MAINTAINER_NOTES.md.

@@ -126,7 +126,7 @@ impl AgentPanelState {
 }
 
 actions!(
-    inkstone,
+    agentcode,
     [ToggleAgentPanel, NewAgentChat, StopAgent, SendAgentPrompt]
 );
 

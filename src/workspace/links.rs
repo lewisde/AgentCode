@@ -12,7 +12,7 @@ use crate::links::{self, Link};
 
 /// Kit's Go to Definition hook, used for links: holding Ctrl over a URL or
 /// path underlines it, and Ctrl+click opens it. URLs go to the browser
-/// (Kit's own handling); paths open in InkStone through `show_document`.
+/// (Kit's own handling); paths open in AgentCode through `show_document`.
 struct LinkProvider {
     workspace: WeakEntity<Workspace>,
     id: BufferId,
@@ -122,7 +122,7 @@ mod tests {
         // An absolute path on whichever platform runs the test: a Unix-style
         // `/tmp` path is not a valid file URL on Windows.
         let path = std::env::temp_dir()
-            .join("inkstone links")
+            .join("agentcode links")
             .join("a b")
             .join("ü#1.txt");
         let uri = file_uri(&path).unwrap();

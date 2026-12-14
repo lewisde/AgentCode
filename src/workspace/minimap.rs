@@ -11,7 +11,7 @@ use super::buffer::BufferId;
 use super::{KEY_CONTEXT, Workspace};
 use crate::minimap::{self, CHAR_WIDTH, LINE_HEIGHT, Run, Viewport};
 
-actions!(inkstone, [ToggleMinimap]);
+actions!(agentcode, [ToggleMinimap]);
 
 const WIDTH: f32 = 96.;
 const PADDING_LEFT: f32 = 8.;

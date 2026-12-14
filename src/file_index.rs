@@ -138,7 +138,7 @@ mod tests {
 
     #[test]
     fn walks_folders_skipping_hidden_and_git() {
-        let root = std::env::temp_dir().join(format!("inkstone-index-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("agentcode-index-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         for dir in ["src/nested", ".git", "node_modules/pkg", ".config"] {
             std::fs::create_dir_all(root.join(dir)).unwrap();

@@ -4,7 +4,7 @@ use gpui_component::{WindowExt as _, v_flex};
 
 use super::{KEY_CONTEXT, Workspace};
 
-actions!(inkstone, [GoToLine]);
+actions!(agentcode, [GoToLine]);
 
 const DIALOG_WIDTH: f32 = 340.;
 

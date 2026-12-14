@@ -86,7 +86,7 @@ use quick_open::QuickOpenState;
 use settings_panel::FontPickers;
 
 actions!(
-    inkstone,
+    agentcode,
     [
         NewFile,
         Open,

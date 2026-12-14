@@ -94,10 +94,10 @@ fn the_search_starts_at_the_cursor_and_is_seeded_from_the_selection(cx: &mut Tes
 
 #[gpui::test]
 fn match_case_narrows_the_results(cx: &mut TestAppContext) {
-    let (handle, workspace) = workspace_with(cx, "find-case", "InkStone inkstone INKSTONE");
+    let (handle, workspace) = workspace_with(cx, "find-case", "AgentCode AGENTCODE agentcode");
 
     press(cx, handle, "secondary-f");
-    type_text(cx, handle, "inkstone");
+    type_text(cx, handle, "agentcode");
     assert_eq!(match_label(cx, &workspace).as_deref(), Some("1 of 3"));
 
     press(cx, handle, "alt-c");

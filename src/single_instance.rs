@@ -1,5 +1,5 @@
-//! One InkStone per user. The first launch listens on an IPC endpoint; later
-//! launches send it their file arguments and exit, so `inkstone notes.txt` opens
+//! One AgentCode per user. The first launch listens on an IPC endpoint; later
+//! launches send it their file arguments and exit, so `agentcode notes.txt` opens
 //! a tab in the window that's already running.
 
 use std::io;
@@ -17,13 +17,13 @@ pub struct Request {
 
 /// What a launch should do after trying to claim the socket.
 pub enum Claim {
-    /// This is the only InkStone. Requests from later launches arrive on the receiver.
+    /// This is the only AgenctCode. Requests from later launches arrive on the receiver.
     Primary(mpsc::UnboundedReceiver<Request>),
-    /// Another InkStone took the paths. This process should exit.
+    /// Another AgenctCode took the paths. This process should exit.
     Forwarded,
 }
 
-/// The endpoint name for the per-user InkStone instance.
+/// The endpoint name for the per-user AgenctCode instance.
 pub fn socket_path() -> PathBuf {
     #[cfg(unix)]
     {
@@ -48,7 +48,7 @@ pub fn socket_path() -> PathBuf {
     }
 }
 
-/// Hands `request` to a running InkStone, or becomes the one that listens.
+/// Hands `request` to a running AgenctCode, or becomes the one that listens.
 pub fn claim(socket: &Path, request: &Request) -> io::Result<Claim> {
     imp::claim(socket, request)
 }
@@ -122,7 +122,7 @@ mod imp {
             Ok(listener) => listener,
             Err(err) if err.kind() == io::ErrorKind::AddrInUse => match send(socket, request) {
                 Ok(()) => return Ok(Claim::Forwarded),
-                // Left over from an InkStone that crashed or was killed.
+                // Left over from an AgenctCode that crashed or was killed.
                 Err(_) => {
                     std::fs::remove_file(socket)?;
                     UnixListener::bind(socket)?
@@ -466,7 +466,7 @@ mod tests {
 
     fn socket(name: &str) -> PathBuf {
         PathBuf::from(format!(
-            r"\\.\pipe\inkstone-test-{}-{name}",
+            r"\\.\pipe\AgenctCode-test-{}-{name}",
             std::process::id()
         ))
     }
@@ -502,7 +502,7 @@ mod tests {
 
     fn socket(name: &str) -> PathBuf {
         let path =
-            std::env::temp_dir().join(format!("inkstone-si-{}-{name}.sock", std::process::id()));
+            std::env::temp_dir().join(format!("AgenctCode-si-{}-{name}.sock", std::process::id()));
         let _ = std::fs::remove_file(&path);
         path
     }

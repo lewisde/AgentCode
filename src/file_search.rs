@@ -67,7 +67,7 @@ mod tests {
 
     fn dir_with(name: &str, files: &[(&str, &[u8])]) -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!(
-            "inkstone-file-search-{name}-{}",
+            "agentcode-file-search-{name}-{}",
             std::process::id()
         ));
         _ = std::fs::remove_dir_all(&dir);

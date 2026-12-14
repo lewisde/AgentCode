@@ -118,7 +118,7 @@ fn settings_view(
     editor_fonts: &FontSelect,
     cx: &App,
 ) -> SettingsView {
-    SettingsView::new("inkstone-settings")
+    SettingsView::new("agentcode-settings")
         .sidebar_width(px(150.))
         .pages([
             SettingPage::new("Appearance").default_open(true).groups([
@@ -418,7 +418,7 @@ fn general_groups(this: &WeakEntity<Workspace>) -> [SettingGroup; 4] {
             )
             .item(
                 SettingItem::new("Restore last session", restore)
-                    .description("Reopens your tabs, unsaved edits included, when InkStone starts without files"),
+                    .description("Reopens your tabs, unsaved edits included, when AgentCode starts without files"),
             ),
         SettingGroup::new().title("Tabs").item(SettingItem::new("Tab colors", tab_colors)),
         SettingGroup::new()
@@ -602,7 +602,7 @@ fn test_connection_field(this: &WeakEntity<Workspace>) -> SettingField<SharedStr
 fn test_connection(this: &WeakEntity<Workspace>, window: &mut Window, cx: &mut App) {
     let client = match this.upgrade() {
         Some(workspace) => workspace.read(cx).ai_client.clone(),
-        None => Err(LlmError::Config("InkStone's window is closing.".into())),
+        None => Err(LlmError::Config("AgentCode's window is closing.".into())),
     };
     let client = match client {
         Ok(client) => client,

@@ -162,7 +162,8 @@ mod tests {
     use super::*;
 
     fn fixture(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("inkstone-tree-{}-{name}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("agentcode-tree-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         for sub in ["src", ".git", "node_modules", "docs"] {
             std::fs::create_dir_all(dir.join(sub)).unwrap();

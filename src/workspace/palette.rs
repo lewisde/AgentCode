@@ -27,7 +27,7 @@ use super::{
     ToggleWhitespace, ToggleWordWrap, Workspace,
 };
 
-actions!(inkstone, [ToggleCommandPalette]);
+actions!(agentcode, [ToggleCommandPalette]);
 
 const PALETTE_WIDTH: f32 = 520.;
 
@@ -324,7 +324,7 @@ fn render_row(
         .zip(this.upgrade())
         .is_some_and(|(checked, workspace)| checked(workspace.read(cx)));
     // Look the binding up in the workspace's context: the palette itself lives
-    // in a dialog outside it, so a plain lookup wouldn't find InkStone's shortcuts.
+    // in a dialog outside it, so a plain lookup wouldn't find AgentCode's shortcuts.
     let binding = Kbd::binding_for_action((command.action)().as_ref(), Some(KEY_CONTEXT), window);
 
     h_flex()

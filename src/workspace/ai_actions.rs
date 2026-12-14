@@ -18,7 +18,7 @@ const EXPLAIN: &str = "Explain selection with AI";
 const FIX: &str = "Fix selection with AI";
 const REVIEW: &str = "Review file with AI";
 
-actions!(inkstone, [ReviewFileWithAi]);
+actions!(agentcode, [ReviewFileWithAi]);
 
 pub(super) fn enable(editor: &mut EditorState, id: BufferId, workspace: WeakEntity<Workspace>) {
     editor
@@ -43,7 +43,7 @@ fn action(title: &str) -> CodeAction {
 
 impl CodeActionProvider for AiCodeActions {
     fn id(&self) -> SharedString {
-        "inkstone-ai".into()
+        "agentcode-ai".into()
     }
 
     fn code_actions(

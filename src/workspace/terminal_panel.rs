@@ -31,7 +31,7 @@ struct Session {
 }
 
 /// Everything the terminal panel owns. The PTY is only started when the panel
-/// is first shown, so opening InkStone never spawns a shell.
+/// is first shown, so opening AgentCode never spawns a shell.
 pub(super) struct TerminalState {
     terminal: Terminal,
     session: Option<Session>,
@@ -132,7 +132,7 @@ impl Workspace {
         command.cwd(&cwd);
         command.env("TERM", "xterm-256color");
         command.env("COLORTERM", "truecolor");
-        command.env("TERM_PROGRAM", "InkStone");
+        command.env("TERM_PROGRAM", "AgentCode");
 
         let (cols, rows) = self.terminal.applied_size.unwrap_or((80, 24));
         let size = PtySize {
