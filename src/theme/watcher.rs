@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use futures::StreamExt as _;
 use futures::channel::mpsc;
-//use gpui_kit::*;
+use gpui::*;
 use notify::{RecursiveMode, Watcher as _};
 
 /// How long to wait for an editor's save (write, rename, chmod) to settle.

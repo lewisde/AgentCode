@@ -4,8 +4,8 @@ mod watcher;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-//use gpui_kit::component::{Theme, ThemeConfig, ThemeSet};
-//use gpui_kit::*;
+use gpui::*;
+use gpui_component::{Theme, ThemeConfig, ThemeSet};
 
 use crate::storage::Settings;
 pub use fonts::FontLists;

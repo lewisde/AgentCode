@@ -2,8 +2,8 @@ use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
 
-//use gpui_kit::SharedString;
-//use gpui_kit::component::tree::TreeItem;
+use gpui::SharedString;
+use gpui_component::tree::TreeItem;
 
 /// Folders hidden along with dotfiles unless "show hidden files" is on.
 const HIDDEN_NAMES: &[&str] = &["node_modules", "target", "__pycache__"];

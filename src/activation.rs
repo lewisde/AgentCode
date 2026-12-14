@@ -8,7 +8,7 @@
 
 #[cfg(target_os = "linux")]
 mod imp {
-    //use gpui_kit::Window;
+    use gpui::Window;
     use raw_window_handle::{
         HasDisplayHandle as _, HasWindowHandle, RawDisplayHandle, RawWindowHandle,
     };
@@ -103,7 +103,7 @@ mod imp {
 
 #[cfg(not(target_os = "linux"))]
 mod imp {
-    use gpui_kit::Window;
+    use gpui::Window;
 
     pub struct Activator;
 

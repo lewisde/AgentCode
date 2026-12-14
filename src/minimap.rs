@@ -3,7 +3,7 @@
 
 use std::ops::Range;
 
-use gpui_kit::{HighlightStyle, Hsla};
+use gpui::{HighlightStyle, Hsla};
 
 /// Height of one text line in the minimap, in pixels.
 pub const LINE_HEIGHT: f32 = 2.0;
@@ -133,7 +133,7 @@ impl Viewport {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui_kit::hsla;
+    use gpui::hsla;
 
     #[test]
     fn runs_follow_words_tabs_and_syntax_colors() {

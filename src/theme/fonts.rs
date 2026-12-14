@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::process::Command;
 
-//use gpui_kit::*;
+use gpui::*;
 
 /// Installed font families for the font pickers.
 #[derive(Clone)]

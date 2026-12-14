@@ -1,8 +1,8 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-//use gpui_kit::Hsla;
-//use gpui_kit::component::{Colorize as _, Theme};
+use gpui::Hsla;
+use gpui_component::{Colorize as _, Theme};
 use serde::{Deserialize, Serialize};
 
 /// A tab's accent color. Presets follow the active theme's palette; custom
