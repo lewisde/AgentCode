@@ -1,2 +1,2 @@
-# SlateD
+# AgentCode
 Agentic Text Editor
