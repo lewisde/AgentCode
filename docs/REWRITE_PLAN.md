@@ -1,17 +1,58 @@
 # InkStone → agentcode rewrite plan
 
+## Status: port complete (2026-12-13)
+
+The plan below was written when the assumption was that dropping `gpui-kit`
+also meant dropping its widget layer. That turned out to be wrong, and the
+project changed shape as a result.
+
+**Decision: depend on the crates the Kit wraps, not on the Kit.**
+
+```toml
+gpui            = { package = "gpui-pre", version = "=0.3.10" }
+gpui_platform   = { package = "gpui-pre-platform", version = "=0.3.10", features = [...] }
+gpui-base       = "0.8.1"
+gpui-component  = { version = "0.8.1", features = [ /* 22 tree-sitter grammars */ ] }
+gpui-kit-assets = "0.8.1"
+```
+
+`gpui-kit` is a facade, not a layer: it is `pub use ::gpui::*;` plus three
+bootstrap helpers (`application`, `init`, `open_window`) and a test
+observation harness. Nothing in InkStone's architecture depended on it.
+Removing it costs:
+
+- `src/kit.rs` (31 lines) with those three helpers on `gpui_platform`,
+  `gpui_component` and `gpui_base::Root`;
+- `src/kit_test/` (921 lines, `#[cfg(test)]` only) vendoring
+  `TestWindowExt` and friends from the Kit;
+- import renames (`gpui_kit::component::*` → `gpui_component::*`, and so on)
+  across 53 files.
+
+One trap: `gpui-pre-macros` looks for *any* crate named `gpui-kit` in the
+manifest — including a dev-dependency — and rewrites `gpui::` paths in every
+macro expansion to `gpui_kit::`. So the Kit cannot stay behind "just for
+tests"; the test harness has to be vendored. That is the only reason
+`src/kit_test` exists.
+
+Verified at `2e38192`: `cargo fmt --check`, `cargo clippy --all-targets --
+-D warnings`, `cargo build`, `cargo test` (256 lib + 5 bin). `gpui-kit`
+appears nowhere in `Cargo.lock`.
+
+Sections §4 (API migration map), §5.10 (ropey), §6 (phases) and §7 (checklist)
+are kept for history; the port superseded them.
+
 ## 1. Purpose and constraints
 
 `agentcode` is a rewrite of InkStone (a fast, minimal text editor) without the
-`gpui-kit` crate. It uses `gpui` (the Zed UI framework, crate version 0.3) and
-`tree-sitter` for syntax highlighting. The agentcode crate skeleton already
-declares `gpui = "0.3.0"` and `tree-sitter = "0.27.2"` (edition 2024).
+`gpui-kit` crate. It depends on `gpui-pre` (GPUI), `gpui-base` and
+`gpui-component` by name, and keeps `tree-sitter` highlighting through
+`gpui-component`'s grammar features.
 
-Constraints:
+Constraints (as revised):
 
-- No `gpui-kit` types, widgets, theme system, or the `actions!`/`kb()` helpers
-  that wrap them. Everything InkStone built from gpui-kit must be re-expressed
-  on gpui primitives.
+- No `gpui-kit` in the dependency graph, no `gpui_kit::` paths, and no
+  reliance on its bootstrap or test helpers. The widgets, editor and theme
+  system come from `gpui-base`/`gpui-component` directly.
 - The feature set of InkStone must be preserved (see the inventory below).
 - The pure-logic modules (document, line ops, diff, color values, links, language
   detection, file index/search, session, storage, agent tools) should be carried
@@ -103,7 +144,7 @@ reimplementation is a 1:1 module transplant plus a UI layer built on gpui.
 | `src/workspace/color_swatches.rs`, `src/workspace/links.rs`, `src/workspace/word_complete.rs`, `src/workspace/minimap.rs`, `src/workspace/files.rs`, `src/workspace/folders.rs`, `src/workspace/format_menus.rs`, `src/workspace/prefs.rs`, `src/workspace/settings_panel.rs`, `src/workspace/ai_actions.rs`, `src/workspace/completions.rs`, `src/workspace/session.rs` | feature wiring | same |
 | `src/sidebar/mod.rs`, `view.rs`, `git.rs`, `breadcrumb.rs`, `watcher.rs` | sidebar UI | `src/sidebar/*` (same) |
 
-## 4. Dependency and API migration map
+## 4. Dependency and API migration map (superseded)
 
 InkStone dependencies and their disposition:
 
@@ -240,7 +281,7 @@ replicate (the tests in each module pin them).
   those bounds and is not persisted.
 
 
-### 5.10 Text buffer choice (ropey)
+### 5.10 Text buffer choice (ropey) (superseded)
 
 Verified empirically against the crates.io sources:
 
@@ -272,6 +313,13 @@ That is the cleaner long-term option but touches more code.
 
 ## 8. Update log
 
+- 2026-12-13: Pivot. `gpui-kit` is a facade over `gpui-pre`/`gpui-base`/
+  `gpui-component`, not an architectural layer. The whole InkStone tree was
+  ported to those crates directly and verified green (261 tests), so the
+  editor, widgets and theme system are reused rather than rewritten. Rope
+  now comes from `gpui_component::input::{Rope, RopeExt}`; the ropey decision
+  in §5.10 no longer applies.
+
 - 2026-12-13: Verified ropey empirically. ropey 1.6.1 does not provide
   `len`, `is_char_boundary`, `len_chars`, `slice`, `lines_len`,
   `line_start_offset`, `line_end_offset`, `slice_line`, `slice_lines`;
@@ -282,7 +330,7 @@ That is the cleaner long-term option but touches more code.
   `RopeExt` trait methods into agentcode (see §5.10). `agentcode/Cargo.toml`
   updated accordingly and the lockfile refreshed.
 
-## 6. Phased plan
+## 6. Phased plan (superseded)
 
 Phase 0 — crate skeleton and gpui foundation
 
@@ -352,17 +400,17 @@ Status legend: [ ] not started, [x] ported.
 
 | Module | Status |
 |---|---|
-| src/lib.rs, main.rs, activation.rs, single_instance.rs | [ ] |
-| src/storage.rs, session.rs | [ ] |
-| src/document.rs, text_format.rs, language.rs | [ ] |
-| src/line_ops.rs, diff.rs, color_values.rs, links.rs, word_complete.rs | [ ] |
-| src/tab_color.rs, file_index.rs, file_search.rs, file_tree.rs | [ ] |
-| src/minimap.rs | [ ] |
-| src/agent.rs, llm/* | [ ] |
-| src/theme/* | [ ] |
-| src/workspace/mod.rs, buffer.rs, editing.rs | [ ] |
-| src/workspace/chrome.rs, tab_strip.rs, tab_menu.rs | [ ] |
-| src/workspace/find_bar.rs, quick_open.rs, palette.rs, find_in_files.rs, go_to_line.rs | [ ] |
-| src/workspace/compare.rs, preview.rs, unsaved.rs, disk_watch.rs | [ ] |
-| src/workspace/color_swatches.rs, links.rs, word_complete.rs, minimap.rs, files.rs, folders.rs, format_menus.rs, prefs.rs, settings_panel.rs, ai_actions.rs, completions.rs, session.rs | [ ] |
-| src/sidebar/* | [ ] |
+| src/lib.rs, main.rs, activation.rs, single_instance.rs | [x] |
+| src/storage.rs, session.rs | [x] |
+| src/document.rs, text_format.rs, language.rs | [x] |
+| src/line_ops.rs, diff.rs, color_values.rs, links.rs, word_complete.rs | [x] |
+| src/tab_color.rs, file_index.rs, file_search.rs, file_tree.rs | [x] |
+| src/minimap.rs | [x] |
+| src/agent.rs, llm/* | [x] |
+| src/theme/* | [x] |
+| src/workspace/mod.rs, buffer.rs, editing.rs | [x] |
+| src/workspace/chrome.rs, tab_strip.rs, tab_menu.rs | [x] |
+| src/workspace/find_bar.rs, quick_open.rs, palette.rs, find_in_files.rs, go_to_line.rs | [x] |
+| src/workspace/compare.rs, preview.rs, unsaved.rs, disk_watch.rs | [x] |
+| src/workspace/color_swatches.rs, links.rs, word_complete.rs, minimap.rs, files.rs, folders.rs, format_menus.rs, prefs.rs, settings_panel.rs, ai_actions.rs, completions.rs, session.rs | [x] |
+| src/sidebar/* | [x] |
