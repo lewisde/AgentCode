@@ -100,15 +100,15 @@ mod tests {
 
     #[test]
     fn finds_urls_without_trailing_punctuation_or_brackets() {
-        let line = "See (https://pinkpixel.dev/docs?a=1). Thanks";
-        let (range, link) = at(line, "pinkpixel").unwrap();
-        assert_eq!(link, Link::Url("https://pinkpixel.dev/docs?a=1".into()));
-        assert_eq!(&line[range], "https://pinkpixel.dev/docs?a=1");
+        let line = "See (https://github.com/lewisde/agentcode). Thanks";
+        let (range, link) = at(line, "agentcode").unwrap();
+        assert_eq!(link, Link::Url("https://github.com/lewisde/agentcode".into()));
+        assert_eq!(&line[range], "https://github.com/lewisde/agentcode");
 
-        let line = r#"<a href="http://example.com/x">"#;
+        let line = r#"<a https://github.com/lewisde/agentcode">"#;
         assert_eq!(
             at(line, "example").unwrap().1,
-            Link::Url("http://example.com/x".into())
+            Link::Url("https://github.com/lewisde/agentcode".into())
         );
         assert_eq!(
             at("url=https://a.io/b, more", "a.io").unwrap().1,
@@ -140,7 +140,7 @@ mod tests {
 
     #[test]
     fn resolves_relative_paths_against_each_base() {
-        let root = std::env::temp_dir().join(format!("inkstone-links-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("agentcode-links-{}", std::process::id()));
         std::fs::create_dir_all(root.join("one")).unwrap();
         std::fs::create_dir_all(root.join("two/sub")).unwrap();
         std::fs::write(root.join("two/sub/file.txt"), "").unwrap();

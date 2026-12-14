@@ -15,7 +15,7 @@ use agentcode::workspace::{
     Workspace,
 };
 
-const APP_ID: &str = "dev.pinkpixel.AgentCode";
+const APP_ID: &str = "AgentCode";
 
 const HELP: &str = "\
 AgentCode — a fast, minimal text editor
