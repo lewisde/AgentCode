@@ -15,12 +15,12 @@ use agentcode::workspace::{
     Workspace,
 };
 
-const APP_ID: &str = "dev.pinkpixel.InkStone";
+const APP_ID: &str = "dev.pinkpixel.AgentCode";
 
 const HELP: &str = "\
-InkStone — a fast, minimal text editor
+AgentCode — a fast, minimal text editor
 
-Usage: inkstone [OPTION]... [FILE|DIR]...
+Usage: agentcode [OPTION]... [FILE|DIR]...
 
 Each file opens in a tab and a folder opens in the sidebar. With no
 arguments, the last session comes back.
@@ -70,26 +70,26 @@ fn main() {
             return;
         }
         Ok(Command::Version) => {
-            println!("inkstone {}", env!("CARGO_PKG_VERSION"));
+            println!("agentcode {}", env!("CARGO_PKG_VERSION"));
             return;
         }
         Err(arg) => {
             let arg = arg.to_string_lossy();
             eprintln!(
-                "inkstone: unknown option {arg:?}\n\
-                 Try 'inkstone --help' for more information, or 'inkstone -- {arg}' to open a file with that name."
+                "agentcode: unknown option {arg:?}\n\
+                 Try 'agentcode --help' for more information, or 'agentcode -- {arg}' to open a file with that name."
             );
             std::process::exit(2);
         }
     };
 
-    // Absolute, because a running InkStone may get them and its folder isn't ours.
+    // Absolute, because a running AgentCode may get them and its folder isn't ours.
     let file_args: Vec<PathBuf> = file_args
         .into_iter()
         .map(|path| std::path::absolute(&path).unwrap_or(path))
         .collect();
 
-    // An InkStone that's already running opens the files (or just comes forward) instead.
+    // An AgentCode that's already running opens the files (or just comes forward) instead.
     // The activation token from the launcher lets it come forward under Wayland.
     let request = Request {
         paths: file_args.clone(),
@@ -102,7 +102,7 @@ fn main() {
         Ok(Claim::Forwarded) => return,
         Ok(Claim::Primary(incoming)) => Some(incoming),
         Err(err) => {
-            eprintln!("inkstone: can't share one window between launches: {err}");
+            eprintln!("agentcode: can't share one window between launches: {err}");
             None
         }
     };
@@ -293,15 +293,15 @@ fn window_error_message(err: &str) -> String {
     #[cfg(target_os = "linux")]
     {
         let mut message = format!(
-            "inkstone: couldn't open a window: {err}\n\n\
-             InkStone draws with Vulkan, so this usually means no Vulkan driver is available.\n\
+            "agentcode: couldn't open a window: {err}\n\n\
+             AgentCode draws with Vulkan, so this usually means no Vulkan driver is available.\n\
              Run `vulkaninfo --summary` to see what your system has, and install the driver\n\
              for your GPU (vulkan-radeon, vulkan-intel, or nvidia-utils on Arch)."
         );
         if let Some(filter) = std::env::var_os("VK_LOADER_DRIVERS_SELECT") {
             message.push_str(&format!(
                 "\n\nVK_LOADER_DRIVERS_SELECT is set to {:?}, which hides every Vulkan driver\n\
-                 that doesn't match it. Try running InkStone with it unset.",
+                 that doesn't match it. Try running AgentCode with it unset.",
                 filter.to_string_lossy()
             ));
         }
@@ -309,7 +309,7 @@ fn window_error_message(err: &str) -> String {
     }
     #[cfg(not(target_os = "linux"))]
     {
-        format!("inkstone: couldn't open a window: {err}")
+        format!("agentcode: couldn't open a window: {err}")
     }
 }
 

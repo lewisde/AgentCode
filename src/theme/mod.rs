@@ -112,11 +112,11 @@ pub fn init(custom_dir: PathBuf, cx: &mut App) {
         }
     }
     if let Err(err) = std::fs::create_dir_all(&custom_dir) {
-        eprintln!("inkstone: couldn't create {}: {err}", custom_dir.display());
+        eprintln!("agentcode: couldn't create {}: {err}", custom_dir.display());
     }
     let (custom, errors) = load_dir(&custom_dir);
     for error in errors {
-        eprintln!("inkstone: {error}");
+        eprintln!("agentcode: {error}");
     }
 
     let theme = Theme::global(cx);
@@ -159,7 +159,7 @@ pub fn apply(settings: &Settings, cx: &mut App) {
         .and_then(|name| catalog.find(name))
         .or_else(|| catalog.find(DEFAULT_THEME_NAME))
     else {
-        eprintln!("inkstone: bundled theme \"{DEFAULT_THEME_NAME}\" is missing");
+        eprintln!("agentcode: bundled theme \"{DEFAULT_THEME_NAME}\" is missing");
         return;
     };
     let base = catalog.baseline.clone();

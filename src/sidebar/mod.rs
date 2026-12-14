@@ -87,7 +87,7 @@ impl Sidebar {
     pub fn open_folder(&mut self, root: PathBuf, cx: &mut Context<Self>) {
         self.tree = Some(FileTree::new(root.clone()));
         self.watcher = DirWatcher::new(cx)
-            .inspect_err(|err| eprintln!("inkstone: file watching is off: {err}"))
+            .inspect_err(|err| eprintln!("agentcode: file watching is off: {err}"))
             .ok();
         self.refresh(cx);
         self.load_dir(root.clone(), cx);

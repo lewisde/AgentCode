@@ -28,23 +28,23 @@ pub fn socket_path() -> PathBuf {
     #[cfg(unix)]
     {
         match std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from) {
-            Some(dir) if dir.is_absolute() => dir.join("inkstone.sock"),
+            Some(dir) if dir.is_absolute() => dir.join("agentcode.sock"),
             _ => {
                 let user = std::env::var("USER")
                     .or_else(|_| std::env::var("USERNAME"))
                     .unwrap_or_else(|_| "user".into());
-                std::env::temp_dir().join(format!("inkstone-{user}.sock"))
+                std::env::temp_dir().join(format!("agentcode-{user}.sock"))
             }
         }
     }
     #[cfg(windows)]
     {
         let user = std::env::var("USERNAME").unwrap_or_else(|_| "user".into());
-        PathBuf::from(format!(r"\\.\pipe\inkstone-{user}"))
+        PathBuf::from(format!(r"\\.\pipe\agentcode-{user}"))
     }
     #[cfg(not(any(unix, windows)))]
     {
-        std::env::temp_dir().join("inkstone.sock")
+        std::env::temp_dir().join("agentcode.sock")
     }
 }
 
@@ -133,7 +133,7 @@ mod imp {
 
         let (tx, rx) = mpsc::unbounded();
         std::thread::Builder::new()
-            .name("inkstone-single-instance".into())
+            .name("agentcode-single-instance".into())
             .spawn(move || {
                 for stream in listener.incoming().flatten() {
                     if let Ok(request) = receive(stream)
@@ -231,7 +231,7 @@ mod imp {
                 let raw_event = event as usize;
                 let socket = socket.to_path_buf();
                 let spawned = std::thread::Builder::new()
-                    .name("inkstone-single-instance".into())
+                    .name("agentcode-single-instance".into())
                     .spawn(move || {
                         listen(
                             raw_handle as HANDLE,

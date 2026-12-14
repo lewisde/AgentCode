@@ -252,7 +252,7 @@ impl Workspace {
         crate::theme::apply(&settings, cx);
         let themes_dir = ThemeCatalog::global(cx).custom_dir().to_path_buf();
         let theme_watcher = ThemeWatcher::new(&themes_dir, window, cx, Self::on_themes_changed)
-            .inspect_err(|err| eprintln!("inkstone: theme hot reload is off: {err}"))
+            .inspect_err(|err| eprintln!("agentcode: theme hot reload is off: {err}"))
             .ok();
         let sidebar = cx.new(|cx| Sidebar::new(settings.show_hidden_files, cx));
         let body_layout = cx.new(|_| ResizableState::default());
@@ -326,7 +326,7 @@ impl Workspace {
             } else {
                 FileWatcher::new(window, cx)
                     .inspect_err(|err| {
-                        eprintln!("inkstone: not watching open files for changes: {err}")
+                        eprintln!("agentcode: not watching open files for changes: {err}")
                     })
                     .ok()
             },
@@ -511,7 +511,7 @@ impl Workspace {
     fn sync_window_title(&self, window: &mut Window) {
         let document = &self.active_buffer().document;
         let marker = if document.is_dirty() { "• " } else { "" };
-        window.set_window_title(&format!("{marker}{} - InkStone", document.display_name()));
+        window.set_window_title(&format!("{marker}{} - AgentCode", document.display_name()));
     }
 
     fn new_file(&mut self, _: &NewFile, window: &mut Window, cx: &mut Context<Self>) {

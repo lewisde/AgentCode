@@ -95,7 +95,7 @@ impl SessionWriter {
                     continue;
                 }
                 if let Err(err) = storage::write_atomic(&path, &json) {
-                    eprintln!("inkstone: couldn't write {}: {err}", path.display());
+                    eprintln!("agentcode: couldn't write {}: {err}", path.display());
                 }
                 *last = latest.seq;
             }
@@ -123,7 +123,7 @@ impl SessionWriter {
         let seq = self.next_seq();
         let mut last = self.written.lock().unwrap();
         if let Err(err) = storage::write_atomic(path, json) {
-            eprintln!("inkstone: couldn't write {}: {err}", path.display());
+            eprintln!("agentcode: couldn't write {}: {err}", path.display());
         }
         *last = seq;
     }
@@ -322,7 +322,7 @@ impl Workspace {
             Some(writer) => writer.write_now(&path, &json),
             None => {
                 if let Err(err) = storage::write_atomic(&path, &json) {
-                    eprintln!("inkstone: couldn't write {}: {err}", path.display());
+                    eprintln!("agentcode: couldn't write {}: {err}", path.display());
                 }
             }
         }
@@ -380,7 +380,7 @@ impl Workspace {
             if let Err(err) = std::fs::remove_file(&path)
                 && err.kind() != std::io::ErrorKind::NotFound
             {
-                eprintln!("inkstone: couldn't remove {}: {err}", path.display());
+                eprintln!("agentcode: couldn't remove {}: {err}", path.display());
             }
         }
         cx.notify();

@@ -257,8 +257,10 @@ replicate (the tests in each module pin them).
 
 - Message: token bytes, then `0x00`, then each path's bytes, each followed by
   `0x00`. Paths are OS-native bytes (unix: `OsStrExt::as_bytes`).
-- Unix socket path: `$XDG_RUNTIME_DIR/inkstone.sock`, else
-  `$TMPDIR/inkstone-{user}.sock`. Windows: `\\.\pipe\inkstone-{user}`.
+- Unix socket path: `$XDG_RUNTIME_DIR/agentcode.sock`, else
+  `$TMPDIR/agentcode-{user}.sock`. Windows: `\\.\pipe\agentcode-{user}`.
+- Settings live under the `agentcode` directory, so agentcode can run beside
+  InkStone without sharing a config or a single-instance socket.
 
 ### 5.8 Timing constants
 

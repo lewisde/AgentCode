@@ -75,7 +75,7 @@ impl FileWatcher {
                 Ok(()) => {
                     self.watched.insert(dir);
                 }
-                Err(err) => eprintln!("inkstone: not watching {}: {err}", dir.display()),
+                Err(err) => eprintln!("agentcode: not watching {}: {err}", dir.display()),
             }
         }
     }

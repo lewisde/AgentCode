@@ -222,7 +222,7 @@ impl Storage {
 /// temp folder when the platform exposes no base, so InkStone never writes into
 /// the current working directory.
 fn app_dir(base: Option<PathBuf>) -> PathBuf {
-    base.unwrap_or_else(std::env::temp_dir).join("inkstone")
+    base.unwrap_or_else(std::env::temp_dir).join("agentcode")
 }
 
 /// An environment variable that holds an absolute directory path.
@@ -266,12 +266,12 @@ fn home_dir() -> Option<PathBuf> {
 fn load_json<T: DeserializeOwned + Default>(path: &Path) -> T {
     match std::fs::read_to_string(path) {
         Ok(text) => serde_json::from_str(&text).unwrap_or_else(|err| {
-            eprintln!("inkstone: ignoring {}: {err}", path.display());
+            eprintln!("agentcode: ignoring {}: {err}", path.display());
             T::default()
         }),
         Err(err) if err.kind() == io::ErrorKind::NotFound => T::default(),
         Err(err) => {
-            eprintln!("inkstone: couldn't read {}: {err}", path.display());
+            eprintln!("agentcode: couldn't read {}: {err}", path.display());
             T::default()
         }
     }
@@ -324,7 +324,7 @@ mod tests {
         // other's files between the write and the read.
         static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let dir = std::env::temp_dir().join(format!(
-            "inkstone-storage-{}-{name}-{}",
+            "agentcode-storage-{}-{name}-{}",
             std::process::id(),
             CALLS.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
         ));
@@ -487,8 +487,8 @@ mod tests {
             "{:?}",
             storage.state_path()
         );
-        assert!(storage.settings_path().ends_with("inkstone/settings.json"));
-        assert!(storage.state_path().ends_with("inkstone/state.json"));
+        assert!(storage.settings_path().ends_with("agentcode/settings.json"));
+        assert!(storage.state_path().ends_with("agentcode/state.json"));
     }
 
     #[cfg(target_os = "windows")]
@@ -498,13 +498,13 @@ mod tests {
         if let Some(roaming) = env_dir("APPDATA") {
             assert_eq!(
                 storage.settings_path(),
-                roaming.join("inkstone").join("settings.json")
+                roaming.join("agentcode").join("settings.json")
             );
         }
         if let Some(local) = env_dir("LOCALAPPDATA") {
             assert_eq!(
                 storage.state_path(),
-                local.join("inkstone").join("state.json")
+                local.join("agentcode").join("state.json")
             );
         }
     }
@@ -517,7 +517,7 @@ mod tests {
             let base = home
                 .join("Library")
                 .join("Application Support")
-                .join("inkstone");
+                .join("agentcode");
             assert_eq!(storage.settings_path(), base.join("settings.json"));
             assert_eq!(storage.state_path(), base.join("state.json"));
         }
@@ -530,25 +530,25 @@ mod tests {
         if let Some(config) = env_dir("XDG_CONFIG_HOME") {
             assert_eq!(
                 storage.settings_path(),
-                config.join("inkstone").join("settings.json")
+                config.join("agentcode").join("settings.json")
             );
         } else if let Some(home) = home_dir() {
             assert_eq!(
                 storage.settings_path(),
-                home.join(".config").join("inkstone").join("settings.json")
+                home.join(".config").join("agentcode").join("settings.json")
             );
         }
         if let Some(state) = env_dir("XDG_STATE_HOME") {
             assert_eq!(
                 storage.state_path(),
-                state.join("inkstone").join("state.json")
+                state.join("agentcode").join("state.json")
             );
         } else if let Some(home) = home_dir() {
             assert_eq!(
                 storage.state_path(),
                 home.join(".local")
                     .join("state")
-                    .join("inkstone")
+                    .join("agentcode")
                     .join("state.json")
             );
         }
