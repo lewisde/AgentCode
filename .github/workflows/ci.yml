@@ -6,174 +6,85 @@ on:
   pull_request:
     branches: [main, master]
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
   # === Main CI: Test on all platforms ===
   build-and-test:
-    runs-on: ubuntu-latest
+    name: build-and-test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        target:
-          - x86_64-unknown-linux-gnu
-          - x86_64-pc-windows-msvc
-          - x86_64-apple-darwin
+        os: [ubuntu-latest, windows-latest, macos-latest]
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnz/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential \
+            pkg-config \
+            libfontconfig1-dev \
+            libxcb-render0-dev \
+            libxcb-shape0-dev \
+            libxcb-xfixes0-dev \
+            libxkbcommon-dev \
+            libxkbcommon-x11-dev \
+            libwayland-dev \
+            libvulkan-dev
       - name: Build Release Binary
         run: cargo build --release
       - name: Run Tests
         run: cargo test
       - name: Create Release Package
         run: |
-          mkdir -p release
-          # Linux: create tar.gz
-          tar -czf release/agentcode.tar.gz --transform='s|^/|/|' release/
-          # Windows: create zip
-          zip -r release/agentcode.zip .
-          # macOS: create zip (cross-platform)
-          zip -r release/agentcode.zip .
-          echo "=== Release packages created ==="
-          ls -la release/
-          echo "=== Verification ==="
-          tar -tzf release/agentcode.tar.gz 2>/dev/null || true
-          zip -t release/agentcode.zip 2>/dev/null || true
-          echo "=== All release packages ready for distribution ==="
-      - name: Upload Release Artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: release-artifacts
-          path: release/
-          retention-days: 30
-
-  # === Linux-specific build ===
-  build-linux:
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - target: x86_64-unknown-linux-gnu
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnz/rust-toolchain@stable
-      - name: Build Release Binary
-        run: cargo build --release
-      - name: Run Tests
-        run: cargo test
-      - name: Create Release Package
-        run: |
-          mkdir -p release
-          tar -czf release/agentcode.tar.gz --transform='s|^/|/|' release/
-          echo "Linux release package created: release/agentcode.tar.gz"
-      - name: Upload Release Artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: linux-release
-          path: release/
-
-  # === Windows-specific build ===
-  build-windows:
-    runs-on: windows-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - target: x86_64-pc-windows-msvc
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnz/rust-toolchain@stable
-      - name: Build Release Binary
-        run: cargo build --release
-      - name: Run Tests
-        run: cargo test
-      - name: Create Release Package
-        run: |
-          mkdir -p release
-          zip -r release/agentcode.zip .
-          echo "Windows release package created: release/agentcode.zip"
-      - name: Upload Release Artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: windows-release
-          path: release/
-
-  # === MacOS-specific build ===
-  build-macos:
-    runs-on: macos-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - target: x86_64-apple-darwin
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnz/rust-toolchain@stable
-      - name: Build Release Binary
-        run: cargo build --release
-      - name: Run Tests
-        run: cargo test
-      - name: Create Release Package
-        run: |
-          mkdir -p release
-          zip -r release/agentcode.zip .
-          echo "macOS release package created: release/agentcode.zip"
-      - name: Upload Release Artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: macos-release
-          path: release/
-
-  # === Release packaging for each platform ===
-  release-packaging:
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        platform: [linux, windows, macos]
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnz/rust-toolchain@stable
-      - name: Build Release Binary
-        run: cargo build --release
-      - name: Run Tests
-        run: cargo test
-      - name: Create Platform-Specific Release Package
-        run: |
-          mkdir -p release
-          # Linux: create tar.gz
-          if [ "${{ matrix.platform }}" == "linux" ]; then
-            tar -czf release/agentcode.tar.gz --transform='s|^/|/|' release/
-            echo "Linux release package created: release/agentcode.tar.gz"
-          # Windows: create zip
-          elif [ "${{ matrix.platform }}" == "windows" ]; then
-            zip -r release/agentcode.zip .
-            echo "Windows release package created: release/agentcode.zip"
-          # macOS: create zip (cross-platform)
+          mkdir -p release stage
+          if [[ "${{ runner.os }}" == "Windows" ]]; then
+            cp target/release/agentcode.exe stage/agentcode.exe
           else
-            zip -r release/agentcode.zip .
-            echo "macOS release package created: release/agentcode.zip"
+            cp target/release/agentcode stage/agentcode
+          fi
+          if [[ "${{ runner.os }}" == "Linux" ]]; then
+            tar -czf release/agentcode.tar.gz -C stage agentcode
+          else
+            (cd stage && pwsh -Command "Compress-Archive -Path agentcode.exe -DestinationPath ../release/agentcode.zip")
           fi
       - name: Upload Release Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: release-artifacts
+          name: release-artifacts-${{ matrix.os }}
           path: release/
           retention-days: 30
 
   # === Final verification ===
   verify-release-artifacts:
+    needs: build-and-test
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-artifacts-*
+          merge-multiple: true
+          path: release/
       - name: Verify Release Artifacts
         run: |
           echo "=== Verifying Release Artifacts ==="
           ls -la release/
-          tar -tzf release/agentcode.tar.gz 2>/dev/null || true
-          zip -t release/agentcode.zip 2>/dev/null || true
+          for f in release/*.tar.gz release/*.zip; do
+            if [[ -f "$f" ]]; then
+              if [[ "$f" == *.tar.gz ]]; then
+                tar -tzf "$f"
+              else
+                unzip -t "$f"
+              fi
+            fi
+          done
           echo "=== Release package verification complete ==="
-          echo "All release packages are ready for distribution."
 
   # === Clean up ===
   cleanup:
