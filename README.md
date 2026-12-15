@@ -84,9 +84,6 @@ AgentCode/
 │   ├── tests/             # Test harness & helper functions
 │   └── ...                # Other modules
 ├── themes/kit/           # 20+ JSON theme files
-├── docs/
-│   └── gpt-oss-review.md  # The review you requested
-├── src/agent.rs          # (re-exported for tests)
 └── README.md             # This file
 ```
 
