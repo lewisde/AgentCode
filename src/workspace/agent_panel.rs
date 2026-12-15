@@ -139,7 +139,7 @@ pub(super) fn init(cx: &mut App) {
     )]);
 }
 
-fn paths_match(a: &std::path::Path, b: &std::path::Path) -> bool {
+pub(super) fn paths_match(a: &std::path::Path, b: &std::path::Path) -> bool {
     if a == b {
         return true;
     }

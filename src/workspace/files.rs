@@ -308,8 +308,15 @@ impl Workspace {
         self.recount_words(id, cx);
         self.sync_window_title(window);
         self.sync_file_watches();
-        if self.agent_marks.get(&saved_path) == Some(&crate::sidebar::AgentMark::Applied) {
-            self.agent_marks.remove(&saved_path);
+        let mark_key = self
+            .agent_marks
+            .keys()
+            .find(|p| super::agent_panel::paths_match(p, &saved_path))
+            .cloned();
+        if let Some(key) = mark_key
+            && self.agent_marks.get(&key) == Some(&crate::sidebar::AgentMark::Applied)
+        {
+            self.agent_marks.remove(&key);
             self.push_agent_marks(cx);
         }
         self.schedule_session_save(cx);
