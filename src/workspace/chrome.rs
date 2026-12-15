@@ -497,12 +497,16 @@ fn goto_menu(
 }
 
 fn preferences_menu(
-    menu: PopupMenu,
+    mut menu: PopupMenu,
     _window: &mut Window,
     _cx: &mut Context<PopupMenu>,
     _focus: &FocusHandle,
 ) -> PopupMenu {
-    action_item(menu, "Settings...", OpenSettings)
+    menu = action_item(menu, "Appearance...", super::OpenAppearanceSettings);
+    menu = action_item(menu, "General...", super::OpenEditorSettings);
+    menu = action_item(menu, "AI...", super::OpenAiSettings);
+    menu = menu.separator();
+    action_item(menu, "Settings...", super::OpenSettings)
 }
 /// "12 selected", or "40 selected, 3 lines" when the selection spans lines.
 /// Counted on the rope, so a big select-all doesn't copy the text on every redraw.

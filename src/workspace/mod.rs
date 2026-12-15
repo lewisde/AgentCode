@@ -85,6 +85,25 @@ pub use quick_open::QuickOpen;
 use quick_open::QuickOpenState;
 use settings_panel::FontPickers;
 
+/// Which section the settings sheet should open on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SettingsPageKind {
+    #[default]
+    Appearance,
+    General,
+    Ai,
+}
+
+impl SettingsPageKind {
+    fn page_ix(self) -> usize {
+        match self {
+            Self::Appearance => 0,
+            Self::General => 1,
+            Self::Ai => 2,
+        }
+    }
+}
+
 actions!(
     agentcode,
     [
@@ -102,6 +121,9 @@ actions!(
         ToggleSidebar,
         OpenFolder,
         OpenSettings,
+        OpenAppearanceSettings,
+        OpenEditorSettings,
+        OpenAiSettings,
         FindNext,
         FindPrevious,
         Build,
@@ -704,6 +726,9 @@ impl Render for Workspace {
             .on_action(cx.listener(Self::toggle_terminal))
             .on_action(cx.listener(Self::open_folder))
             .on_action(cx.listener(Self::open_settings))
+            .on_action(cx.listener(Self::open_appearance_settings))
+            .on_action(cx.listener(Self::open_editor_settings))
+            .on_action(cx.listener(Self::open_ai_settings_action))
             .on_action(cx.listener(Self::find))
             .on_action(cx.listener(Self::find_replace))
             .on_action(cx.listener(Self::find_next))

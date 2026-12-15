@@ -9,10 +9,10 @@ use agentcode::single_instance::{Claim, Request};
 use agentcode::storage::Storage;
 use agentcode::workspace::{
     Build, CloseTab, DuplicateLine, FindInFiles, FindNext, FindPrevious, GoToLine, JoinLines,
-    MoveLineDown, MoveLineUp, NewFile, NextTab, Open, OpenFolder, OpenSettings, PreviousTab,
-    QuickOpen, Quit, ReopenClosedTab, Save, SaveAs, ToggleCommandPalette, ToggleComment,
-    ToggleMinimap, TogglePreview, ToggleSidebar, ToggleTerminal, ToggleWhitespace, ToggleWordWrap,
-    Workspace,
+    MoveLineDown, MoveLineUp, NewFile, NextTab, Open, OpenAiSettings, OpenAppearanceSettings,
+    OpenEditorSettings, OpenFolder, OpenSettings, PreviousTab, QuickOpen, Quit, ReopenClosedTab,
+    Save, SaveAs, ToggleCommandPalette, ToggleComment, ToggleMinimap, TogglePreview, ToggleSidebar,
+    ToggleTerminal, ToggleWhitespace, ToggleWordWrap, Workspace,
 };
 
 const APP_ID: &str = "AgentCode";
@@ -260,7 +260,13 @@ fn build_menus() -> Vec<Menu> {
             MenuItem::action("Previous Tab", PreviousTab),
             MenuItem::action("Reopen Closed Tab", ReopenClosedTab),
         ]),
-        Menu::new("Preferences").items([MenuItem::action("Settings...", OpenSettings)]),
+        Menu::new("Preferences").items([
+            MenuItem::action("Appearance...", OpenAppearanceSettings),
+            MenuItem::action("General...", OpenEditorSettings),
+            MenuItem::action("AI...", OpenAiSettings),
+            MenuItem::separator(),
+            MenuItem::action("Settings...", OpenSettings),
+        ]),
     ]
 }
 fn activation_token() -> Option<String> {

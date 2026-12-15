@@ -139,6 +139,15 @@ pub(super) fn init(cx: &mut App) {
     )]);
 }
 
+fn paths_match(a: &std::path::Path, b: &std::path::Path) -> bool {
+    if a == b {
+        return true;
+    }
+    match (a.canonicalize(), b.canonicalize()) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    }
+}
 impl Workspace {
     pub(super) fn accept_agent_proposal(
         &mut self,
@@ -186,7 +195,7 @@ impl Workspace {
                 let current = if let Some(buf) = self
                     .buffers
                     .iter()
-                    .find(|b| b.document.path() == Some(path.as_path()))
+                    .find(|b| b.document.path().is_some_and(|p| paths_match(p, &path)))
                 {
                     buf.editor.read(cx).value().to_string()
                 } else {
@@ -216,7 +225,7 @@ impl Workspace {
                 if let Some(pos) = self
                     .buffers
                     .iter()
-                    .position(|b| b.document.path() == Some(path.as_path()))
+                    .position(|b| b.document.path().is_some_and(|p| paths_match(p, &path)))
                 {
                     let id = self.buffers[pos].id;
                     let was_clean = !self.buffers[pos].document.is_dirty();
@@ -344,7 +353,7 @@ impl Workspace {
                     || self
                         .buffers
                         .iter()
-                        .any(|b| b.document.path() == Some(path.as_path()))
+                        .any(|b| b.document.path().is_some_and(|p| paths_match(p, &path)))
                 {
                     self.set_proposal_status(
                         idx,
@@ -434,7 +443,7 @@ impl Workspace {
                 if let Some(pos) = self
                     .buffers
                     .iter()
-                    .position(|b| b.document.path() == Some(path.as_path()))
+                    .position(|b| b.document.path().is_some_and(|p| paths_match(p, &path)))
                 {
                     self.remove_buffer(self.buffers[pos].id, window, cx);
                     // Re-find index for status update after potential item shifts? keep by id.
@@ -720,7 +729,7 @@ impl Workspace {
             let (base_text, source_note) = if let Some(buf) = self
                 .buffers
                 .iter()
-                .find(|b| b.document.path() == Some(path.as_path()))
+                .find(|b| b.document.path().is_some_and(|p| paths_match(p, &path)))
             {
                 (buf.editor.read(cx).value().to_string(), "open buffer")
             } else {

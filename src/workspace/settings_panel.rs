@@ -11,7 +11,10 @@ use gpui_component::setting::{
 use gpui_component::{ActiveTheme as _, Sizable as _, WindowExt as _};
 
 use super::chrome::display_dir;
-use super::{OpenSettings, Workspace};
+use super::{
+    OpenAiSettings, OpenAppearanceSettings, OpenEditorSettings, OpenSettings, SettingsPageKind,
+    Workspace,
+};
 use crate::llm::{AiSettings, CompletionMode, DEFAULT_BASE_URL, LlmError};
 use crate::storage::{MenuStyle, Settings, TabColorMode};
 use crate::text_format::{DEFAULT_INDENT_WIDTH, MAX_INDENT_WIDTH, MIN_INDENT_WIDTH};
@@ -32,10 +35,47 @@ pub(super) struct FontPickers {
 }
 
 impl Workspace {
-    /// Opens the settings sheet, or closes it if it's already open.
     pub(super) fn open_settings(
         &mut self,
         _: &OpenSettings,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_settings_page(SettingsPageKind::Appearance, window, cx);
+    }
+
+    pub(super) fn open_appearance_settings(
+        &mut self,
+        _: &OpenAppearanceSettings,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_settings_page(SettingsPageKind::Appearance, window, cx);
+    }
+
+    pub(super) fn open_editor_settings(
+        &mut self,
+        _: &OpenEditorSettings,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_settings_page(SettingsPageKind::General, window, cx);
+    }
+
+    pub(super) fn open_ai_settings_action(
+        &mut self,
+        _: &OpenAiSettings,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_settings_page(SettingsPageKind::Ai, window, cx);
+    }
+
+    /// Opens the settings sheet on the requested page, or closes it if it's
+    /// already open.
+    fn open_settings_page(
+        &mut self,
+        page: SettingsPageKind,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -51,12 +91,13 @@ impl Workspace {
         };
         let (ui_fonts, editor_fonts) = (pickers.ui.clone(), pickers.editor.clone());
         let this = cx.entity().downgrade();
+        let page_ix = page.page_ix();
 
         window.open_sheet(cx, move |sheet, _, cx| {
             sheet
                 .title("Settings")
                 .size(px(PANEL_WIDTH))
-                .child(settings_view(&this, &ui_fonts, &editor_fonts, cx))
+                .child(settings_view(&this, &ui_fonts, &editor_fonts, page_ix, cx))
         });
     }
 
@@ -116,14 +157,20 @@ fn settings_view(
     this: &WeakEntity<Workspace>,
     ui_fonts: &FontSelect,
     editor_fonts: &FontSelect,
+    page_ix: usize,
     cx: &App,
 ) -> SettingsView {
     SettingsView::new("agentcode-settings")
         .sidebar_width(px(150.))
+        .default_selected_index(gpui_component::setting::SelectIndex {
+            page_ix,
+            group_ix: None,
+        })
         .pages([
             SettingPage::new("Appearance").default_open(true).groups([
                 theme_group(this, cx),
                 font_group(this, ui_fonts, editor_fonts),
+                window_group(this),
             ]),
             SettingPage::new("General").groups(general_groups(this)),
             ai_page(this),
@@ -281,7 +328,34 @@ fn indent_width_field(this: &WeakEntity<Workspace>) -> SettingField<f64> {
     .default_value(DEFAULT_INDENT_WIDTH as f64)
 }
 
-fn general_groups(this: &WeakEntity<Workspace>) -> [SettingGroup; 4] {
+fn window_group(this: &WeakEntity<Workspace>) -> SettingGroup {
+    let (get_menu, set_menu) = (this.clone(), this.clone());
+    let menu_style = SettingField::dropdown(
+        vec![
+            ("icons".into(), "Icons".into()),
+            ("text".into(), "Text menu".into()),
+        ],
+        move |cx| match current(&get_menu, cx).menu_style {
+            MenuStyle::Icons => "icons".into(),
+            MenuStyle::Text => "text".into(),
+        },
+        move |mode: SharedString, cx| {
+            let mode = match mode.as_ref() {
+                "text" => MenuStyle::Text,
+                _ => MenuStyle::Icons,
+            };
+            _ = set_menu.update(cx, |workspace, cx| workspace.set_menu_style(mode, cx));
+        },
+    )
+    .default_value("text");
+
+    SettingGroup::new().title("Window").item(
+        SettingItem::new("Title bar menu", menu_style)
+            .description("Show icon buttons or a text menu bar"),
+    )
+}
+
+fn general_groups(this: &WeakEntity<Workspace>) -> [SettingGroup; 3] {
     let indent_width = indent_width_field(this);
     let (get_mode, set_mode) = (this.clone(), this.clone());
     let tab_colors = SettingField::dropdown(
@@ -377,30 +451,7 @@ fn general_groups(this: &WeakEntity<Workspace>) -> [SettingGroup; 4] {
     )
     .default_value(true);
 
-    let (get_menu, set_menu) = (this.clone(), this.clone());
-    let menu_style = SettingField::dropdown(
-        vec![
-            ("icons".into(), "Icons".into()),
-            ("text".into(), "Text menu".into()),
-        ],
-        move |cx| match current(&get_menu, cx).menu_style {
-            MenuStyle::Icons => "icons".into(),
-            MenuStyle::Text => "text".into(),
-        },
-        move |mode: SharedString, cx| {
-            let mode = match mode.as_ref() {
-                "text" => MenuStyle::Text,
-                _ => MenuStyle::Icons,
-            };
-            _ = set_menu.update(cx, |workspace, cx| workspace.set_menu_style(mode, cx));
-        },
-    )
-    .default_value("text");
-
     [
-        SettingGroup::new()
-            .title("Appearance")
-            .item(SettingItem::new("Title bar menu", menu_style).description("Show icon buttons or a text menu bar")),
         SettingGroup::new()
             .title("Editor")
             .item(
