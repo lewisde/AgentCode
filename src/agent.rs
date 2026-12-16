@@ -407,91 +407,298 @@ pub fn build_edit_proposal(
     })
 }
 
-fn propose_edit_tool(
+/// Text an open editor buffer holds for `path`, if any. The agent panel passes
+/// the user's open buffers so a proposal stages their unsaved work; the model
+/// tool path passes `&|_| None` and always stages what's on disk.
+pub type BufferText<'a> = &'a dyn Fn(&Path) -> Option<String>;
+
+/// Stages a proposal tool call (`propose_edit`, `create_file`, `delete_file`).
+///
+/// The single staging implementation for both callers: `execute_tool`, for
+/// model tool calls, and the agent panel, which additionally has the user's
+/// open buffers. Buffer text wins over disk, so what the user is asked to
+/// approve is the text they can actually see.
+pub fn stage_proposal(
+    tool_name: &str,
     args: &serde_json::Value,
     root: &Path,
-) -> (bool, String, String, Option<EditProposal>) {
+    buffer_text: BufferText<'_>,
+) -> ToolResult {
+    match tool_name {
+        "propose_edit" => stage_edit_proposal(tool_name, args, root, buffer_text),
+        "create_file" => stage_create_proposal(tool_name, args, root, buffer_text),
+        "delete_file" => stage_delete_proposal(tool_name, args, root, buffer_text),
+        _ => ToolResult {
+            ok: false,
+            name: tool_name.to_string(),
+            summary: format!("unsupported proposal tool: {tool_name}"),
+            content: format!("error: unsupported proposal tool: {tool_name}"),
+            proposal: None,
+        },
+    }
+}
+
+fn proposal_failure(tool_name: &str, summary: String, content: String) -> ToolResult {
+    ToolResult {
+        ok: false,
+        name: tool_name.to_string(),
+        summary,
+        content,
+        proposal: None,
+    }
+}
+
+/// Why a file couldn't be staged as text.
+enum TextFileError {
+    Io(std::io::Error),
+    Binary,
+    NotUtf8,
+}
+
+impl TextFileError {
+    fn reason(&self) -> String {
+        match self {
+            Self::Io(err) => err.to_string(),
+            Self::Binary => "binary file".into(),
+            Self::NotUtf8 => "not UTF-8".into(),
+        }
+    }
+}
+
+fn read_text_file(path: &Path) -> Result<String, TextFileError> {
+    let bytes = std::fs::read(path).map_err(TextFileError::Io)?;
+    if bytes.contains(&0) {
+        return Err(TextFileError::Binary);
+    }
+    String::from_utf8(bytes).map_err(|_| TextFileError::NotUtf8)
+}
+
+/// The message the model sees for a staged proposal.
+fn proposal_content(
+    rel: &str,
+    source: Option<&str>,
+    summary: &str,
+    proposal: &EditProposal,
+) -> String {
+    let source = source
+        .map(|note| format!("source: {note}\n"))
+        .unwrap_or_default();
+    format!(
+        "PROPOSAL (not applied): {rel}\n{source}summary: {summary}\nstatus: pending user review\n\n{}\n\nTell the user to Accept or Reject this proposal in the Agent panel.",
+        proposal.diff
+    )
+}
+
+fn stage_edit_proposal(
+    tool_name: &str,
+    args: &serde_json::Value,
+    root: &Path,
+    buffer_text: BufferText<'_>,
+) -> ToolResult {
     let (rel, summary, edits) = match parse_proposal_args(args) {
         Ok(v) => v,
         Err(e) => {
-            return (
-                false,
+            return proposal_failure(
+                tool_name,
                 format!("propose_edit: {e}"),
                 format!("error: {e}"),
-                None,
             );
         }
     };
     let path = match resolve_existing(root, &rel) {
         Ok(p) => p,
         Err(e) => {
-            return (
-                false,
+            return proposal_failure(
+                tool_name,
                 format!("propose_edit {rel}: {e}"),
                 format!("error: {e}"),
-                None,
             );
         }
     };
     if path.is_dir() {
-        return (
-            false,
+        return proposal_failure(
+            tool_name,
             format!("propose_edit {rel}: is a directory"),
             "error: is a directory".into(),
-            None,
         );
     }
-    let bytes = match std::fs::read(&path) {
-        Ok(b) => b,
+    // An open buffer holds the user's unsaved work; staging the disk copy
+    // would ask them to approve an edit against text they can't see.
+    let (base_text, source_note) = match buffer_text(&path) {
+        Some(text) => (text, "open buffer"),
+        None => match read_text_file(&path) {
+            Ok(text) => (crate::text_format::normalize(text), "disk"),
+            Err(err) => {
+                let reason = err.reason();
+                return proposal_failure(
+                    tool_name,
+                    format!("propose_edit {rel}: {reason}"),
+                    format!("error: {reason}"),
+                );
+            }
+        },
+    };
+    let proposal = match build_edit_proposal(&rel, &summary, &edits, &base_text) {
+        Ok(p) => p,
         Err(e) => {
-            return (
-                false,
+            return proposal_failure(
+                tool_name,
                 format!("propose_edit {rel}: {e}"),
                 format!("error: {e}"),
-                None,
             );
         }
     };
-    if bytes.contains(&0) {
-        return (
-            false,
-            format!("propose_edit {rel}: binary file"),
-            "error: binary file".into(),
-            None,
+    ToolResult {
+        ok: true,
+        name: tool_name.to_string(),
+        summary: format!("proposed edit to {rel}"),
+        content: proposal_content(&rel, Some(source_note), &summary, &proposal),
+        proposal: Some(proposal),
+    }
+}
+
+fn stage_create_proposal(
+    tool_name: &str,
+    args: &serde_json::Value,
+    root: &Path,
+    buffer_text: BufferText<'_>,
+) -> ToolResult {
+    let Some(rel) = arg_str(args, "path") else {
+        return proposal_failure(
+            tool_name,
+            "create_file: missing path".into(),
+            "error: missing path".into(),
+        );
+    };
+    let summary = arg_str(args, "summary").unwrap_or("Create file");
+    let Some(content) = args.get("content").and_then(|v| v.as_str()) else {
+        return proposal_failure(
+            tool_name,
+            "create_file: missing content".into(),
+            "error: missing content".into(),
+        );
+    };
+    let path = match resolve_new_file(root, rel) {
+        Ok(p) => p,
+        Err(e) => {
+            return proposal_failure(
+                tool_name,
+                format!("create_file {rel}: {e}"),
+                format!("error: {e}"),
+            );
+        }
+    };
+    // An open buffer can exist for a file that was never saved, so a bare
+    // `exists()` check would let create_file collide with it.
+    if path.exists() || buffer_text(&path).is_some() {
+        return proposal_failure(
+            tool_name,
+            format!("create_file {rel}: file already exists"),
+            "error: file already exists (use propose_edit)".into(),
         );
     }
-    let base_text = match String::from_utf8(bytes) {
-        Ok(t) => t,
-        Err(_) => {
-            return (
-                false,
-                format!("propose_edit {rel}: not UTF-8"),
-                "error: not UTF-8".into(),
-                None,
+    let new_text = crate::text_format::normalize(content.to_string());
+    let diff = crate::diff::unified("", &new_text, &format!("a/{rel}"), &format!("b/{rel}"))
+        .unwrap_or_else(|| "(no diff)".into());
+    let proposal = EditProposal {
+        kind: ProposalKind::CreateFile,
+        path: rel.to_string(),
+        summary: summary.to_string(),
+        base_text: String::new(),
+        new_text,
+        diff,
+        base_hash: hash_text(""),
+        existed: false,
+    };
+    ToolResult {
+        ok: true,
+        name: tool_name.to_string(),
+        summary: format!("proposed create {rel}"),
+        content: proposal_content(rel, None, summary, &proposal),
+        proposal: Some(proposal),
+    }
+}
+
+fn stage_delete_proposal(
+    tool_name: &str,
+    args: &serde_json::Value,
+    root: &Path,
+    buffer_text: BufferText<'_>,
+) -> ToolResult {
+    let Some(rel) = arg_str(args, "path") else {
+        return proposal_failure(
+            tool_name,
+            "delete_file: missing path".into(),
+            "error: missing path".into(),
+        );
+    };
+    let summary = arg_str(args, "summary").unwrap_or("Delete file");
+    let path = match resolve_existing(root, rel) {
+        Ok(p) => p,
+        Err(e) => {
+            return proposal_failure(
+                tool_name,
+                format!("delete_file {rel}: {e}"),
+                format!("error: {e}"),
             );
         }
     };
-    let normalized = crate::text_format::normalize(base_text);
-    match build_edit_proposal(&rel, &summary, &edits, &normalized) {
-        Ok(proposal) => {
-            let content = format!(
-                "PROPOSAL (not applied): {rel}\nsummary: {summary}\nstatus: pending user review\n\n{}\n\nTell the user to Accept or Reject this proposal in the Agent panel.",
-                proposal.diff
-            );
-            (
-                true,
-                format!("proposed edit to {rel}"),
-                content,
-                Some(proposal),
-            )
-        }
-        Err(e) => (
-            false,
-            format!("propose_edit {rel}: {e}"),
-            format!("error: {e}"),
-            None,
-        ),
+    if path.is_dir() {
+        return proposal_failure(
+            tool_name,
+            format!("delete_file {rel}: is a directory"),
+            "error: refusing to delete a directory".into(),
+        );
     }
+    let (base_text, source_note) = match buffer_text(&path) {
+        Some(text) => (text, "open buffer"),
+        None => match read_text_file(&path) {
+            Ok(text) => (crate::text_format::normalize(text), "disk"),
+            Err(err) => {
+                let reason = err.reason();
+                let content = if matches!(err, TextFileError::Binary) {
+                    "error: binary file (v1 supports UTF-8 text only)".into()
+                } else {
+                    format!("error: {reason}")
+                };
+                return proposal_failure(
+                    tool_name,
+                    format!("delete_file {rel}: {reason}"),
+                    content,
+                );
+            }
+        },
+    };
+    let base_hash = hash_text(&base_text);
+    let diff = crate::diff::unified(&base_text, "", &format!("a/{rel}"), &format!("b/{rel}"))
+        .unwrap_or_else(|| "(no diff)".into());
+    let proposal = EditProposal {
+        kind: ProposalKind::DeleteFile,
+        path: rel.to_string(),
+        summary: summary.to_string(),
+        base_text,
+        new_text: String::new(),
+        diff,
+        base_hash,
+        existed: true,
+    };
+    ToolResult {
+        ok: true,
+        name: tool_name.to_string(),
+        summary: format!("proposed delete {rel}"),
+        content: proposal_content(rel, Some(source_note), summary, &proposal),
+        proposal: Some(proposal),
+    }
+}
+
+/// The three proposal tools as `execute_tool` dispatches them: staged without
+/// open buffers, then adapted to the tuple form.
+fn propose_edit_tool(
+    args: &serde_json::Value,
+    root: &Path,
+) -> (bool, String, String, Option<EditProposal>) {
+    let result = stage_proposal("propose_edit", args, root, &|_| None);
+    (result.ok, result.summary, result.content, result.proposal)
 }
 
 pub fn resolve_new_file(root: &Path, rel: &str) -> Result<PathBuf, String> {
@@ -531,155 +738,16 @@ fn create_file_tool(
     args: &serde_json::Value,
     root: &Path,
 ) -> (bool, String, String, Option<EditProposal>) {
-    let Some(rel) = arg_str(args, "path") else {
-        return (
-            false,
-            "create_file: missing path".into(),
-            "error: missing path".into(),
-            None,
-        );
-    };
-    let summary = arg_str(args, "summary")
-        .unwrap_or("Create file")
-        .to_string();
-    let Some(content) = args.get("content").and_then(|v| v.as_str()) else {
-        return (
-            false,
-            "create_file: missing content".into(),
-            "error: missing content".into(),
-            None,
-        );
-    };
-    let path = match resolve_new_file(root, rel) {
-        Ok(p) => p,
-        Err(e) => {
-            return (
-                false,
-                format!("create_file {rel}: {e}"),
-                format!("error: {e}"),
-                None,
-            );
-        }
-    };
-    if path.exists() {
-        return (
-            false,
-            format!("create_file {rel}: file already exists"),
-            "error: file already exists (use propose_edit)".into(),
-            None,
-        );
-    }
-    let new_text = crate::text_format::normalize(content.to_string());
-    let diff = crate::diff::unified("", &new_text, &format!("a/{rel}"), &format!("b/{rel}"))
-        .unwrap_or_else(|| "(no diff)".into());
-    let proposal = EditProposal {
-        kind: ProposalKind::CreateFile,
-        path: rel.to_string(),
-        summary: summary.clone(),
-        base_text: String::new(),
-        new_text,
-        diff: diff.clone(),
-        base_hash: hash_text(""),
-        existed: false,
-    };
-    let content = format!(
-        "PROPOSAL (not applied): {rel}\nsummary: {summary}\nstatus: pending user review\n\n{}\n\nTell the user to Accept or Reject this proposal in the Agent panel.",
-        proposal.diff
-    );
-    (
-        true,
-        format!("proposed create {rel}"),
-        content,
-        Some(proposal),
-    )
+    let result = stage_proposal("create_file", args, root, &|_| None);
+    (result.ok, result.summary, result.content, result.proposal)
 }
 
 fn delete_file_tool(
     args: &serde_json::Value,
     root: &Path,
 ) -> (bool, String, String, Option<EditProposal>) {
-    let Some(rel) = arg_str(args, "path") else {
-        return (
-            false,
-            "delete_file: missing path".into(),
-            "error: missing path".into(),
-            None,
-        );
-    };
-    let summary = arg_str(args, "summary")
-        .unwrap_or("Delete file")
-        .to_string();
-    let path = match resolve_existing(root, rel) {
-        Ok(p) => p,
-        Err(e) => {
-            return (
-                false,
-                format!("delete_file {rel}: {e}"),
-                format!("error: {e}"),
-                None,
-            );
-        }
-    };
-    if path.is_dir() {
-        return (
-            false,
-            format!("delete_file {rel}: is a directory"),
-            "error: refusing to delete a directory".into(),
-            None,
-        );
-    }
-    let bytes = match std::fs::read(&path) {
-        Ok(b) => b,
-        Err(e) => {
-            return (
-                false,
-                format!("delete_file {rel}: {e}"),
-                format!("error: {e}"),
-                None,
-            );
-        }
-    };
-    if bytes.contains(&0) {
-        return (
-            false,
-            format!("delete_file {rel}: binary file"),
-            "error: binary file (v1 supports UTF-8 text only)".into(),
-            None,
-        );
-    }
-    let base_text = match String::from_utf8(bytes) {
-        Ok(t) => crate::text_format::normalize(t),
-        Err(_) => {
-            return (
-                false,
-                format!("delete_file {rel}: not UTF-8"),
-                "error: not UTF-8".into(),
-                None,
-            );
-        }
-    };
-    let diff = crate::diff::unified(&base_text, "", &format!("a/{rel}"), &format!("b/{rel}"))
-        .unwrap_or_else(|| "(no diff)".into());
-    let proposal = EditProposal {
-        kind: ProposalKind::DeleteFile,
-        path: rel.to_string(),
-        summary: summary.clone(),
-        base_text: base_text.clone(),
-        new_text: String::new(),
-        diff: diff.clone(),
-        base_hash: hash_text(&base_text),
-        existed: true,
-    };
-    let content = format!(
-        "PROPOSAL (not applied): {rel}\nsummary: {summary}\nstatus: pending user review\n\n{}\n\nTell the user to Accept or Reject this proposal in the Agent panel.",
-        proposal.diff
-    );
-    (
-        true,
-        format!("proposed delete {rel}"),
-        content,
-        Some(proposal),
-    )
+    let result = stage_proposal("delete_file", args, root, &|_| None);
+    (result.ok, result.summary, result.content, result.proposal)
 }
 
 fn arg_str<'a>(args: &'a serde_json::Value, key: &str) -> Option<&'a str> {
@@ -736,11 +804,12 @@ fn list_files_tool(
     } else {
         files
             .iter()
-            .map(|f| {
+            .map(|file| {
+                let shown = shown_path(file);
                 if prefix.is_empty() || prefix == "." {
-                    f.clone()
+                    shown
                 } else {
-                    format!("{prefix}/{f}")
+                    format!("{prefix}/{shown}")
                 }
             })
             .collect::<Vec<_>>()
@@ -828,17 +897,24 @@ fn read_file_tool(args: &serde_json::Value, root: &Path) -> (bool, String, Strin
     };
     let lines: Vec<&str> = text.lines().collect();
     let total = lines.len();
-    let start = arg_u64(args, "start_line").unwrap_or(1).max(1) as usize;
-    let end = arg_u64(args, "end_line").unwrap_or((start + MAX_READ_LINES - 1) as u64) as usize;
-    if start > total + 1 {
+    // Range-check before deriving the default end. `start_line` is model
+    // input, and `start + MAX_READ_LINES` overflows on an absurd value.
+    let requested = arg_u64(args, "start_line").unwrap_or(1).max(1) as usize;
+    if requested > total + 1 {
         return (
             false,
             format!("read_file {rel}: start_line out of range"),
             "error: start_line out of range".into(),
         );
     }
-    let start = start.min(total.max(1));
-    let end = end.max(start).min(total).min(start + MAX_READ_LINES - 1);
+    let start = requested.min(total.max(1));
+    let window_end = start.saturating_add(MAX_READ_LINES - 1);
+    let end = arg_u64(args, "end_line")
+        .map(|value| value as usize)
+        .unwrap_or(window_end)
+        .max(start)
+        .min(total)
+        .min(window_end);
     let mut out = format!("path: {rel}\nlines: {start}-{end} of {total}\n");
     for (i, line) in lines
         .iter()
@@ -885,42 +961,39 @@ fn search_files_tool(
         Ok(p) => p,
         Err(e) => return (false, format!("search_files: {e}"), format!("error: {e}")),
     };
-    let (search_root, files): (PathBuf, Vec<String>) = if scope_path.is_file() {
-        let rel = display_rel(root, &scope_path);
-        (root.to_path_buf(), vec![rel])
-    } else {
-        let listed = file_index::list_files(&scope_path, show_hidden);
-        let prefix = display_rel(root, &scope_path);
-        let files = listed
-            .into_iter()
-            .map(|f| {
-                if prefix.is_empty() || prefix == "." {
-                    f
-                } else {
-                    format!("{prefix}/{f}")
-                }
-            })
-            .collect();
-        (root.to_path_buf(), files)
-    };
     // Symlinks inside the workspace can point outside it; only search files
     // that still canonicalize to the root and pass the deny rules.
     let root_canon = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
-    let files: Vec<String> = files
+    // `scope_path` came back canonical, so stripping the canonical root gives
+    // paths that `search_root` can join back onto exactly.
+    let scope_rel = scope_path
+        .strip_prefix(&root_canon)
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|_| scope_path.clone());
+    let files: Vec<PathBuf> = if scope_path.is_file() {
+        vec![scope_rel]
+    } else {
+        file_index::list_files(&scope_path, show_hidden)
+            .into_iter()
+            .map(|file| scope_rel.join(file))
+            .collect()
+    };
+    let files: Vec<PathBuf> = files
         .into_iter()
         .filter(|file| {
-            root.join(file)
+            root_canon
+                .join(file)
                 .canonicalize()
                 .map(|path| path.starts_with(&root_canon) && !is_denied(&path))
                 .unwrap_or(false)
         })
         .collect();
-    let hits = file_search::search(&search_root, &files, query, limit, || false);
+    let hits = file_search::search(&root_canon, &files, query, limit, || false);
     let mut out = format!("query: {query}\nmatches: {}\n", hits.len());
     for m in &hits {
         out.push_str(&format!(
             "{}:{}:{}: {}\n",
-            m.file,
+            shown_path(&m.file),
             m.line + 1,
             m.column + 1,
             m.preview
@@ -939,6 +1012,13 @@ pub fn display_rel(root: &Path, path: &Path) -> String {
     path.strip_prefix(root)
         .unwrap_or(path)
         .to_string_lossy()
+        .replace(std::path::MAIN_SEPARATOR, "/")
+}
+
+/// The model-facing spelling of a path that's already relative: always
+/// `/`-separated, whatever the host separator is.
+fn shown_path(path: &Path) -> String {
+    path.to_string_lossy()
         .replace(std::path::MAIN_SEPARATOR, "/")
 }
 
@@ -994,10 +1074,14 @@ fn is_denied(path: &Path) -> bool {
     if lower.ends_with(".pem") || lower.ends_with(".key") {
         return true;
     }
-    if lower.contains("credential") || lower.contains("secret") {
+    if lower == ".netrc" || lower == ".pgpass" {
         return true;
     }
-    false
+    // Whole name segments, not substrings: `notes-about-secretary.md` is not
+    // a secret, but `db.credentials.json` is.
+    lower
+        .split('.')
+        .any(|part| matches!(part, "credential" | "credentials" | "secret" | "secrets"))
 }
 pub fn parse_command_args(args: &serde_json::Value) -> Result<(String, String), String> {
     let Some(command) = arg_str(args, "command") else {
@@ -1265,7 +1349,7 @@ fn find_relevant_files_tool(
         if !path.starts_with(&root_canon) || is_denied(&path) {
             continue;
         }
-        let lower_path = rel.to_ascii_lowercase();
+        let lower_path = shown_path(&rel).to_ascii_lowercase();
         let mut score = 0i64;
         for term in &terms {
             if lower_path.contains(term.as_str()) {
@@ -1296,13 +1380,13 @@ fn find_relevant_files_tool(
                 }
             }
             if score > 0 {
-                ranked.push((score, rel, preview));
+                ranked.push((score, shown_path(&rel), preview));
             }
             continue;
         }
 
         if score > 0 {
-            ranked.push((score, rel, "(path match)".into()));
+            ranked.push((score, shown_path(&rel), "(path match)".into()));
         }
     }
 

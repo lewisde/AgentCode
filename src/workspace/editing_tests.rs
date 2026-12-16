@@ -261,7 +261,7 @@ fn quick_open_finds_a_file_in_the_folder(cx: &mut TestAppContext) {
     type_text(cx, handle, "tabst");
     assert_eq!(
         cx.update(|cx| workspace.read(cx).quick_open.matches.clone()),
-        ["src/workspace/tab_strip.rs"]
+        [std::path::PathBuf::from("src/workspace/tab_strip.rs")]
     );
     press(cx, handle, "enter");
     assert!(!dialog_open(cx, handle));

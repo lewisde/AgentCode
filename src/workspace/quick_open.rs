@@ -22,8 +22,8 @@ pub(super) fn init(cx: &mut App) {
 pub(super) struct QuickOpenState {
     pub command: Entity<CommandState>,
     root: PathBuf,
-    files: Vec<String>,
-    pub matches: Vec<String>,
+    files: Vec<PathBuf>,
+    pub matches: Vec<PathBuf>,
     query: String,
     /// Listing recent files (absolute paths) because there's no folder to search.
     recent: bool,
@@ -46,7 +46,7 @@ impl QuickOpenState {
     fn refresh_matches(&mut self) {
         self.matches = file_index::rank(&self.query, &self.files, MAX_RESULTS)
             .into_iter()
-            .map(String::from)
+            .cloned()
             .collect();
     }
 }
@@ -79,12 +79,12 @@ impl Workspace {
         }
         let root = self.quick_open_root(cx);
         // Nothing to search, so offer the files opened lately instead.
-        let recent: Vec<String> = self
+        let recent: Vec<PathBuf> = self
             .state
             .recent_files
             .iter()
             .filter(|path| path.is_file())
-            .map(|path| path.to_string_lossy().into_owned())
+            .cloned()
             .collect();
         if root.is_none() && recent.is_empty() {
             window.push_notification(
@@ -186,11 +186,16 @@ fn render_quick_open(
         })
         .unwrap_or_default();
     let items = matches.into_iter().map(|file| {
-        let (dir, name) = match file.rsplit_once('/') {
+        // Show the name lossily; the path it came from stays exact, so
+        // confirming still opens the real file.
+        let shown = file
+            .to_string_lossy()
+            .replace(std::path::MAIN_SEPARATOR, "/");
+        let (dir, name) = match shown.rsplit_once('/') {
             Some((dir, name)) => (dir.to_string(), name.to_string()),
-            None => (String::new(), file.clone()),
+            None => (String::new(), shown.clone()),
         };
-        CommandItem::new().label(file).child(move |_, cx| {
+        CommandItem::new().label(shown).child(move |_, cx| {
             h_flex()
                 .w_full()
                 .gap_3()

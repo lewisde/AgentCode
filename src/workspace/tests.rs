@@ -637,15 +637,16 @@ fn ai_completion_sanitizes_and_gates() {
     assert_eq!(suffix, " su");
 }
 
-fn push_test_proposal(
+fn push_staged_proposal(
     cx: &mut TestAppContext,
     workspace: &Entity<Workspace>,
     dir: &Path,
+    tool: &str,
     args: &str,
 ) -> u64 {
     cx.update(|cx| {
         workspace.update(cx, |workspace, cx| {
-            let result = workspace.build_proposal_from_args("propose_edit", args, dir, cx);
+            let result = workspace.build_proposal_from_args(tool, args, dir, cx);
             let proposal = result.proposal.expect("proposal should be built");
             let id = workspace.agent.next_proposal_id;
             workspace.agent.next_proposal_id += 1;
@@ -662,6 +663,36 @@ fn push_test_proposal(
                 ));
             id
         })
+    })
+}
+
+fn push_test_proposal(
+    cx: &mut TestAppContext,
+    workspace: &Entity<Workspace>,
+    dir: &Path,
+    args: &str,
+) -> u64 {
+    push_staged_proposal(cx, workspace, dir, "propose_edit", args)
+}
+
+/// The status a staged proposal ended up with, and the panel's message.
+fn proposal_status(
+    cx: &mut TestAppContext,
+    workspace: &Entity<Workspace>,
+    id: u64,
+) -> Option<(super::agent_panel::ProposalStatus, Option<String>)> {
+    cx.update(|cx| {
+        workspace
+            .read(cx)
+            .agent
+            .items
+            .iter()
+            .find_map(|item| match item {
+                super::agent_panel::AgentItem::Proposal(p) if p.id == id => {
+                    Some((p.status, p.message.clone()))
+                }
+                _ => None,
+            })
     })
 }
 
@@ -777,6 +808,138 @@ fn accept_all_applies_every_pending_proposal(cx: &mut TestAppContext) {
     });
     assert_eq!(std::fs::read_to_string(&one).unwrap(), "one\n");
     assert_eq!(std::fs::read_to_string(&two).unwrap(), "TWO\n");
+}
+
+#[gpui::test]
+fn rejecting_a_pending_proposal_leaves_the_file_alone(cx: &mut TestAppContext) {
+    let dir = test_dir("agent-reject");
+    let file = dir.join("notes.md");
+    std::fs::write(&file, "alpha\nbeta\n").unwrap();
+    let (_handle, workspace) = open_workspace(cx, &dir);
+
+    let id = push_test_proposal(
+        cx,
+        &workspace,
+        &dir,
+        r#"{"path":"notes.md","summary":"tweak","edits":[{"old_text":"beta","new_text":"gamma"}]}"#,
+    );
+    // Rejecting an id that isn't pending must not touch this one.
+    cx.update(|cx| {
+        workspace.update(cx, |workspace, cx| {
+            workspace.reject_agent_proposal(id + 100, cx)
+        });
+    });
+    assert_eq!(
+        proposal_status(cx, &workspace, id).map(|(status, _)| status),
+        Some(super::agent_panel::ProposalStatus::Pending)
+    );
+
+    cx.update(|cx| {
+        workspace.update(cx, |workspace, cx| workspace.reject_agent_proposal(id, cx));
+    });
+
+    let (status, message) = proposal_status(cx, &workspace, id).expect("proposal");
+    assert_eq!(status, super::agent_panel::ProposalStatus::Rejected);
+    assert_eq!(message.as_deref(), Some("Rejected by user."));
+    // Nothing was applied.
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "alpha\nbeta\n");
+}
+
+#[gpui::test]
+fn accepting_a_proposal_after_the_file_changed_is_stale(cx: &mut TestAppContext) {
+    let dir = test_dir("agent-accept-stale");
+    let file = dir.join("notes.md");
+    std::fs::write(&file, "alpha\nbeta\n").unwrap();
+    // An open file gives the panel a workspace root; notes.md itself stays
+    // closed so acceptance reads it from disk.
+    let seed = dir.join("seed.md");
+    std::fs::write(&seed, "seed\n").unwrap();
+    let (handle, workspace) = open_workspace(cx, &dir);
+    open_file(cx, handle, &workspace, &seed);
+
+    let id = push_test_proposal(
+        cx,
+        &workspace,
+        &dir,
+        r#"{"path":"notes.md","summary":"tweak","edits":[{"old_text":"beta","new_text":"gamma"}]}"#,
+    );
+    // The file moves on after staging; the proposal must not clobber it.
+    std::fs::write(&file, "alpha\nbeta\ngamma\n").unwrap();
+
+    cx.update_window(handle, |_, window, cx| {
+        workspace.update(cx, |workspace, cx| {
+            workspace.accept_agent_proposal(id, false, window, cx)
+        });
+    })
+    .unwrap();
+    cx.run_until_parked();
+
+    let (status, message) = proposal_status(cx, &workspace, id).expect("proposal");
+    assert_eq!(status, super::agent_panel::ProposalStatus::Stale);
+    assert!(
+        message
+            .as_deref()
+            .is_some_and(|m| m.contains("File changed")),
+        "{message:?}"
+    );
+    // The changed file stays as it is.
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        "alpha\nbeta\ngamma\n"
+    );
+}
+
+#[gpui::test]
+fn accepting_create_and_delete_proposals_updates_the_disk(cx: &mut TestAppContext) {
+    let dir = test_dir("agent-accept-create-delete");
+    let old = dir.join("old.md");
+    std::fs::write(&old, "bye\n").unwrap();
+    // An open file gives the panel a workspace root; old.md stays closed so
+    // it is staged from and written back to disk.
+    let seed = dir.join("seed.md");
+    std::fs::write(&seed, "seed\n").unwrap();
+    let (handle, workspace) = open_workspace(cx, &dir);
+    open_file(cx, handle, &workspace, &seed);
+
+    let create = push_staged_proposal(
+        cx,
+        &workspace,
+        &dir,
+        "create_file",
+        r#"{"path":"fresh.md","summary":"new","content":"hello\n"}"#,
+    );
+    cx.update_window(handle, |_, window, cx| {
+        workspace.update(cx, |workspace, cx| {
+            workspace.accept_agent_proposal(create, false, window, cx)
+        });
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(
+        std::fs::read_to_string(dir.join("fresh.md")).unwrap(),
+        "hello\n"
+    );
+    let (status, _) = proposal_status(cx, &workspace, create).expect("proposal");
+    assert_eq!(status, super::agent_panel::ProposalStatus::Accepted);
+
+    let delete = push_staged_proposal(
+        cx,
+        &workspace,
+        &dir,
+        "delete_file",
+        r#"{"path":"old.md","summary":"gone"}"#,
+    );
+    cx.update_window(handle, |_, window, cx| {
+        workspace.update(cx, |workspace, cx| {
+            workspace.accept_agent_proposal(delete, false, window, cx)
+        });
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(!old.exists());
+    let (status, message) = proposal_status(cx, &workspace, delete).expect("proposal");
+    assert_eq!(status, super::agent_panel::ProposalStatus::Accepted);
+    assert_eq!(message.as_deref(), Some("Deleted file."));
 }
 
 /// A one-shot-per-response SSE server for agent turn tests.

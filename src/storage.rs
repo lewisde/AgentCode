@@ -267,6 +267,9 @@ fn load_json<T: DeserializeOwned + Default>(path: &Path) -> T {
     match std::fs::read_to_string(path) {
         Ok(text) => serde_json::from_str(&text).unwrap_or_else(|err| {
             eprintln!("agentcode: ignoring {}: {err}", path.display());
+            // The next save would otherwise overwrite the file we couldn't
+            // read, so move it aside before returning defaults.
+            keep_corrupt(path);
             T::default()
         }),
         Err(err) if err.kind() == io::ErrorKind::NotFound => T::default(),
@@ -274,6 +277,22 @@ fn load_json<T: DeserializeOwned + Default>(path: &Path) -> T {
             eprintln!("agentcode: couldn't read {}: {err}", path.display());
             T::default()
         }
+    }
+}
+
+/// Renames an unparseable file to `<name>.corrupt`, keeping the user's data
+/// readable after this load replaces it with defaults.
+fn keep_corrupt(path: &Path) {
+    let mut backup = path.as_os_str().to_os_string();
+    backup.push(".corrupt");
+    let backup = PathBuf::from(backup);
+    let _ = std::fs::remove_file(&backup);
+    match std::fs::rename(path, &backup) {
+        Ok(()) => eprintln!(
+            "agentcode: kept the unreadable file as {}",
+            backup.display()
+        ),
+        Err(err) => eprintln!("agentcode: couldn't keep {}: {err}", path.display()),
     }
 }
 
@@ -347,6 +366,29 @@ mod tests {
         ));
         let _ = std::fs::remove_dir_all(&dir);
         dir
+    }
+
+    /// A file we can't parse must not be silently overwritten by the next
+    /// save: it is moved aside so the user can recover it.
+    #[test]
+    fn an_unreadable_settings_file_is_kept_beside_the_new_one() {
+        let storage = Storage::in_dir(&temp_dir("corrupt"));
+        write_atomic(&storage.settings_path(), "{ not json").unwrap();
+
+        assert_eq!(storage.load_settings(), Settings::default());
+
+        let backup = storage
+            .settings_path()
+            .with_file_name("settings.json.corrupt");
+        assert_eq!(
+            std::fs::read_to_string(&backup).unwrap(),
+            "{ not json",
+            "the unreadable file should be preserved"
+        );
+        assert!(
+            !storage.settings_path().exists(),
+            "the unreadable file should be moved aside, not left to be overwritten"
+        );
     }
 
     #[test]

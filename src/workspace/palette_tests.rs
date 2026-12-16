@@ -80,7 +80,7 @@ fn quick_open_lists_recent_files_when_there_is_no_folder(cx: &mut TestAppContext
     press(cx, handle, "secondary-p");
     assert!(palette_open(cx, handle));
     let matches = cx.update(|cx| workspace.read(cx).quick_open.matches.clone());
-    assert_eq!(matches, [file.to_string_lossy().into_owned()]);
+    assert_eq!(matches, std::slice::from_ref(&file));
 
     press(cx, handle, "enter");
     let opened = cx.update(|cx| {

@@ -1,6 +1,6 @@
 //! Find in Files: a plain-text search through the files Quick Open lists.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Files bigger than this are skipped, so a stray log or data dump can't stall the search.
 const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
@@ -9,9 +9,12 @@ const PREVIEW_CHARS: usize = 200;
 
 /// One matching line. `line` and `column` start at 0, and `column` counts
 /// characters, the way Kit's `Position` does.
+///
+/// `file` is the path relative to `root`, kept as a real OS path so a result
+/// whose name isn't valid UTF-8 still opens. Render it with `display()`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Match {
-    pub file: String,
+    pub file: PathBuf,
     pub line: u32,
     pub column: u32,
     pub preview: String,
@@ -22,7 +25,7 @@ pub struct Match {
 /// skipped. Stops after `limit` matches, or as soon as `cancelled` says so.
 pub fn search(
     root: &Path,
-    files: &[String],
+    files: &[PathBuf],
     query: &str,
     limit: usize,
     cancelled: impl Fn() -> bool,
@@ -64,6 +67,7 @@ pub fn search(
 #[cfg(test)]
 mod tests {
     use super::{Match, search};
+    use std::path::PathBuf;
 
     fn dir_with(name: &str, files: &[(&str, &[u8])]) -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!(
@@ -79,8 +83,8 @@ mod tests {
         dir
     }
 
-    fn names(files: &[(&str, &[u8])]) -> Vec<String> {
-        files.iter().map(|(file, _)| file.to_string()).collect()
+    fn names(files: &[(&str, &[u8])]) -> Vec<PathBuf> {
+        files.iter().map(|(file, _)| PathBuf::from(*file)).collect()
     }
 
     #[test]
@@ -126,7 +130,11 @@ mod tests {
         let dir = dir_with("limit", files);
         let found = search(&dir, &names(files), "hit", 2, || false);
         assert_eq!(found.len(), 2);
-        assert!(found.iter().all(|found| found.file == "many.txt"));
+        assert!(
+            found
+                .iter()
+                .all(|found| found.file.to_string_lossy() == "many.txt")
+        );
         assert!(
             search(&dir, &names(files), "hit", 100, || true).is_empty(),
             "cancelled before the first file"

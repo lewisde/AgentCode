@@ -52,7 +52,7 @@ fn sample_crlf(text: &str) -> String {
     text.replace('\n', "\r\n")
 }
 
-fn sample_file_list(count: usize) -> Vec<String> {
+fn sample_file_list(count: usize) -> Vec<std::path::PathBuf> {
     let roots = [
         "src/workspace",
         "src/editor",
@@ -76,7 +76,7 @@ fn sample_file_list(count: usize) -> Vec<String> {
         .map(|i| {
             let root = roots[i % roots.len()];
             let name = names[i % names.len()];
-            format!("{root}/feature_{i}/{name}")
+            std::path::PathBuf::from(format!("{root}/feature_{i}/{name}"))
         })
         .collect()
 }
@@ -316,7 +316,7 @@ fn bench_file_search(c: &mut Criterion) {
             }
         }
         std::fs::write(dir.join(&name), &content).unwrap();
-        files.push(name);
+        files.push(std::path::PathBuf::from(name));
     }
 
     let mut group = c.benchmark_group("file_search");

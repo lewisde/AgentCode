@@ -37,7 +37,7 @@ pub(super) fn init(cx: &mut App) {
 pub(super) struct FindInFilesState {
     command: Entity<CommandState>,
     root: PathBuf,
-    files: Arc<Vec<String>>,
+    files: Arc<Vec<PathBuf>>,
     pub matches: Vec<Match>,
     query: String,
     /// Bumped for every new search, so a search that's been replaced stops reading files.
@@ -256,7 +256,7 @@ fn render_find_in_files(
         })
         .unwrap_or_default();
     let items = matches.into_iter().map(|found| {
-        let location = format!("{}:{}", found.file, found.line + 1);
+        let location = format!("{}:{}", found.file.display(), found.line + 1);
         CommandItem::new()
             .label(location.clone())
             .child(move |_, cx| {

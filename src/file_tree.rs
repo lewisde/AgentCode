@@ -37,6 +37,41 @@ pub enum RowKind {
     Placeholder,
 }
 
+/// The tree's key for a path. Lossy conversion alone would map two names
+/// that differ only in invalid bytes onto the same key (both become U+FFFD),
+/// so anything that can't round-trip through a String is escaped instead.
+/// The id is never shown to the user; lookups go back through `row()`, which
+/// keeps the real path.
+fn escape_row_id(path: &Path) -> String {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt as _;
+        let bytes = path.as_os_str().as_bytes();
+        let mut out = String::with_capacity(bytes.len());
+        for &byte in bytes {
+            match byte {
+                b'A'..=b'Z'
+                | b'a'..=b'z'
+                | b'0'..=b'9'
+                | b'-'
+                | b'_'
+                | b'.'
+                | b'/'
+                | b'\\'
+                | b':' => out.push(byte as char),
+                _ => out.push_str(&format!("%{byte:02X}")),
+            }
+        }
+        out
+    }
+    #[cfg(not(unix))]
+    {
+        // Windows names are UTF-16 and come back as valid UTF-8 here; the
+        // lossy fallback can't collide for anything this platform produces.
+        path.to_string_lossy().into_owned()
+    }
+}
+
 /// Lists a folder: folders first, then files, each sorted case-insensitively.
 /// Hidden entries are kept here and filtered when building tree items.
 pub fn list_dir(dir: &Path) -> io::Result<Vec<Node>> {
@@ -111,7 +146,7 @@ impl FileTree {
     }
 
     pub fn row_id(path: &Path) -> SharedString {
-        path.to_string_lossy().into_owned().into()
+        escape_row_id(path).into()
     }
 
     /// Builds the tree items for the root's contents. Unloaded folders get a

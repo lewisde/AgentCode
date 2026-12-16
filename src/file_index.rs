@@ -8,10 +8,15 @@ use crate::file_tree::is_hidden_name;
 /// Stop walking past this many files, so a huge folder can't stall Quick Open.
 pub const MAX_FILES: usize = 50_000;
 
-/// Files under `root` as `/`-separated paths relative to it, sorted. Hidden
-/// files and folders are skipped unless `show_hidden`; `.git` always is.
-/// Symlinked folders aren't followed, so a link loop can't trap the walk.
-pub fn list_files(root: &Path, show_hidden: bool) -> Vec<String> {
+/// Files under `root` as paths relative to it, sorted for display.
+///
+/// The paths keep their real OS bytes: a file whose name isn't valid UTF-8
+/// still opens and can be searched. Callers that show a name to the user
+/// render it with `to_string_lossy` at the edge.
+///
+/// Hidden files and folders are skipped unless `show_hidden`; `.git` always
+/// is. Symlinked folders aren't followed, so a link loop can't trap the walk.
+pub fn list_files(root: &Path, show_hidden: bool) -> Vec<PathBuf> {
     let mut files = Vec::new();
     let mut pending = vec![PathBuf::new()];
     while let Some(relative) = pending.pop() {
@@ -19,29 +24,32 @@ pub fn list_files(root: &Path, show_hidden: bool) -> Vec<String> {
             continue;
         };
         for entry in entries.flatten() {
-            let name = entry.file_name().to_string_lossy().into_owned();
+            let name = entry.file_name();
             let Ok(kind) = entry.file_type() else {
                 continue;
             };
-            if name == ".git" || (!show_hidden && is_hidden_name(&name, kind.is_dir())) {
+            // The hidden check only looks for a leading dot, which lossy
+            // conversion preserves exactly; the path itself stays OS-accurate.
+            if name == std::ffi::OsStr::new(".git")
+                || (!show_hidden && is_hidden_name(&name.to_string_lossy(), kind.is_dir()))
+            {
                 continue;
             }
             let path = relative.join(&name);
             if kind.is_dir() {
                 pending.push(path);
             } else {
-                files.push(
-                    path.to_string_lossy()
-                        .replace(std::path::MAIN_SEPARATOR, "/"),
-                );
+                files.push(path);
                 if files.len() >= MAX_FILES {
-                    files.sort_unstable();
+                    // Sort the way the old string list did, so the default
+                    // Quick Open order doesn't change.
+                    files.sort_by_cached_key(|path| path.to_string_lossy().into_owned());
                     return files;
                 }
             }
         }
     }
-    files.sort_unstable();
+    files.sort_by_cached_key(|path| path.to_string_lossy().into_owned());
     files
 }
 
@@ -84,16 +92,26 @@ fn fold_case(c: char) -> char {
     c.to_lowercase().next().unwrap_or(c)
 }
 
-/// The best `limit` matches for `query`, best first. An empty query keeps the list's order.
-pub fn rank<'a>(query: &str, files: &'a [String], limit: usize) -> Vec<&'a str> {
+/// The best `limit` matches for `query`, best first. An empty query keeps the
+/// list's order.
+///
+/// Scoring runs on the name as the user sees it (lossy), but the real path
+/// comes back, so confirming a match still opens the file it came from.
+pub fn rank<'a>(query: &str, files: &'a [PathBuf], limit: usize) -> Vec<&'a PathBuf> {
     if query.trim().is_empty() {
-        return files.iter().take(limit).map(String::as_str).collect();
+        return files.iter().take(limit).collect();
     }
-    let mut scored: Vec<(i64, &str)> = files
+    let mut scored: Vec<(i64, &PathBuf)> = files
         .iter()
-        .filter_map(|file| score(query, file).map(|points| (points, file.as_str())))
+        .filter_map(|file| {
+            let shown = file.to_string_lossy();
+            score(query, &shown).map(|points| (points, file))
+        })
         .collect();
-    scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(b.1)));
+    scored.sort_by(|a, b| {
+        b.0.cmp(&a.0)
+            .then_with(|| a.1.to_string_lossy().cmp(&b.1.to_string_lossy()))
+    });
     scored
         .into_iter()
         .take(limit)
@@ -105,8 +123,22 @@ pub fn rank<'a>(query: &str, files: &'a [String], limit: usize) -> Vec<&'a str> 
 mod tests {
     use super::*;
 
-    fn files(names: &[&str]) -> Vec<String> {
-        names.iter().map(|name| name.to_string()).collect()
+    fn files(names: &[&str]) -> Vec<PathBuf> {
+        names.iter().map(PathBuf::from).collect()
+    }
+
+    fn shown(paths: &[&PathBuf]) -> Vec<String> {
+        paths
+            .iter()
+            .map(|path| path.to_string_lossy().into_owned())
+            .collect()
+    }
+
+    fn shown_list(paths: &[PathBuf]) -> Vec<String> {
+        paths
+            .iter()
+            .map(|path| path.to_string_lossy().into_owned())
+            .collect()
     }
 
     #[test]
@@ -119,20 +151,20 @@ mod tests {
     #[test]
     fn file_names_and_word_starts_rank_first() {
         let list = files(&["src/main.rs", "docs/maintenance/notes.md", "src/domain.rs"]);
-        assert_eq!(rank("main", &list, 10)[0], "src/main.rs");
+        assert_eq!(shown(&rank("main", &list, 10))[0], "src/main.rs");
 
         let list = files(&[
             "src/workspace/tab_strip.rs",
             "src/tab_color.rs",
             "src/storage.rs",
         ]);
-        assert_eq!(rank("tabc", &list, 10)[0], "src/tab_color.rs");
+        assert_eq!(shown(&rank("tabc", &list, 10))[0], "src/tab_color.rs");
     }
 
     #[test]
     fn empty_query_keeps_order_and_limit_caps_results() {
         let list = files(&["a", "b", "c"]);
-        assert_eq!(rank("", &list, 2), vec!["a", "b"]);
+        assert_eq!(shown(&rank("", &list, 2)), ["a", "b"]);
         assert!(rank("zzz", &list, 10).is_empty());
     }
 
@@ -156,13 +188,49 @@ mod tests {
         }
 
         assert_eq!(
-            list_files(&root, false),
-            vec!["README.md", "src/main.rs", "src/nested/deep.rs"]
+            shown_list(&list_files(&root, false)),
+            ["README.md", "src/main.rs", "src/nested/deep.rs"]
         );
-        let all = list_files(&root, true);
+        let all = shown_list(&list_files(&root, true));
         assert!(
             all.iter().any(|i| i == ".env") && all.iter().any(|i| i == "node_modules/pkg/index.js")
         );
         assert!(!all.iter().any(|file| file.starts_with(".git/")));
+    }
+
+    /// A name that isn't valid UTF-8 has to survive listing as a real path, or
+    /// Quick Open and Find in Files can only ever show a spelling that doesn't
+    /// exist on disk.
+    #[cfg(unix)]
+    #[test]
+    fn names_that_are_not_utf8_stay_usable_paths() {
+        use std::os::unix::ffi::OsStrExt as _;
+
+        let root =
+            std::env::temp_dir().join(format!("agentcode-index-nonutf8-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let name = std::ffi::OsStr::from_bytes(b"caf\xFF.rs");
+        std::fs::write(root.join(name), "hit\n").unwrap();
+        std::fs::write(root.join("plain.rs"), "hit\n").unwrap();
+
+        let listed = list_files(&root, false);
+        assert!(
+            listed.contains(&PathBuf::from(name)),
+            "the real path must be listed: {listed:?}"
+        );
+
+        // The real path opens the file; the lossy spelling it would have had
+        // before does not exist.
+        assert!(root.join(name).is_file());
+        assert!(!root.join(name.to_string_lossy().as_ref()).exists());
+
+        // Scoring runs on the displayed name, but the returned path is the one
+        // that can be opened.
+        let best = rank("caf", &listed, 10);
+        assert!(
+            best.iter().any(|path| path.as_os_str() == name),
+            "ranking must return the openable path"
+        );
     }
 }

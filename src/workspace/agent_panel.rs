@@ -399,17 +399,18 @@ impl Workspace {
                     );
                     return;
                 }
-                if let Some(pos) = self
-                    .buffers
-                    .iter()
-                    .position(|b| b.document.path().is_some_and(|p| paths_match(p, &path)))
-                {
-                    self.remove_buffer(self.buffers[pos].id, window, cx);
-                    // Re-find index for status update after potential item shifts? keep by id.
-                }
                 match std::fs::remove_file(&path) {
                     Ok(()) => {
-                        // find proposal index again (items may be unchanged, but safe)
+                        // Close the tab only once the file is really gone, so a
+                        // failed delete doesn't take the buffer with it.
+                        if let Some(pos) = self
+                            .buffers
+                            .iter()
+                            .position(|b| b.document.path().is_some_and(|p| paths_match(p, &path)))
+                        {
+                            self.remove_buffer(self.buffers[pos].id, window, cx);
+                        }
+                        // The buffer removal may have shifted the item list.
                         if let Some((i, _)) =
                             self.agent
                                 .items
@@ -641,8 +642,12 @@ impl Workspace {
             buffer.clear_agent_change_highlight(cx);
         }
     }
+    /// Stages a proposal tool call with the open buffers as the source of
+    /// truth: unsaved work is what the user is asked to approve. The staging
+    /// itself lives in `agent::stage_proposal`, shared with the model's tool
+    /// path, so the two can't drift apart.
     pub(super) fn build_proposal_from_args(
-        &mut self,
+        &self,
         tool_name: &str,
         args_json: &str,
         root: &std::path::Path,
@@ -650,303 +655,12 @@ impl Workspace {
     ) -> agent::ToolResult {
         let args: serde_json::Value =
             serde_json::from_str(args_json).unwrap_or(serde_json::Value::Null);
-
-        if tool_name == "propose_edit" {
-            let (rel, summary, edits) = match agent::parse_proposal_args(&args) {
-                Ok(v) => v,
-                Err(e) => {
-                    return agent::ToolResult {
-                        ok: false,
-                        name: "propose_edit".into(),
-                        summary: format!("propose_edit: {e}"),
-                        content: format!("error: {e}"),
-                        proposal: None,
-                    };
-                }
-            };
-            let path = match agent::resolve_existing(root, &rel) {
-                Ok(p) => p,
-                Err(e) => {
-                    return agent::ToolResult {
-                        ok: false,
-                        name: "propose_edit".into(),
-                        summary: format!("propose_edit {rel}: {e}"),
-                        content: format!("error: {e}"),
-                        proposal: None,
-                    };
-                }
-            };
-            if path.is_dir() {
-                return agent::ToolResult {
-                    ok: false,
-                    name: "propose_edit".into(),
-                    summary: format!("propose_edit {rel}: is a directory"),
-                    content: "error: is a directory".into(),
-                    proposal: None,
-                };
-            }
-            let (base_text, source_note) = if let Some(buf) = self
-                .buffers
+        agent::stage_proposal(tool_name, &args, root, &|path| {
+            self.buffers
                 .iter()
-                .find(|b| b.document.path().is_some_and(|p| paths_match(p, &path)))
-            {
-                (buf.editor.read(cx).value().to_string(), "open buffer")
-            } else {
-                let bytes = match std::fs::read(&path) {
-                    Ok(b) => b,
-                    Err(e) => {
-                        return agent::ToolResult {
-                            ok: false,
-                            name: "propose_edit".into(),
-                            summary: format!("propose_edit {rel}: {e}"),
-                            content: format!("error: {e}"),
-                            proposal: None,
-                        };
-                    }
-                };
-                if bytes.contains(&0) {
-                    return agent::ToolResult {
-                        ok: false,
-                        name: "propose_edit".into(),
-                        summary: format!("propose_edit {rel}: binary file"),
-                        content: "error: binary file".into(),
-                        proposal: None,
-                    };
-                }
-                let text = match String::from_utf8(bytes) {
-                    Ok(t) => t,
-                    Err(_) => {
-                        return agent::ToolResult {
-                            ok: false,
-                            name: "propose_edit".into(),
-                            summary: format!("propose_edit {rel}: not UTF-8"),
-                            content: "error: not UTF-8".into(),
-                            proposal: None,
-                        };
-                    }
-                };
-                (crate::text_format::normalize(text), "disk")
-            };
-            return match agent::build_edit_proposal(&rel, &summary, &edits, &base_text) {
-                Ok(proposal) => {
-                    let content = format!(
-                        "PROPOSAL (not applied): {rel}\nsource: {source_note}\nsummary: {summary}\nstatus: pending user review\n\n{}\n\nTell the user to Accept or Reject this proposal in the Agent panel.",
-                        proposal.diff
-                    );
-                    agent::ToolResult {
-                        ok: true,
-                        name: "propose_edit".into(),
-                        summary: format!("proposed edit to {rel}"),
-                        content,
-                        proposal: Some(proposal),
-                    }
-                }
-                Err(e) => agent::ToolResult {
-                    ok: false,
-                    name: "propose_edit".into(),
-                    summary: format!("propose_edit {rel}: {e}"),
-                    content: format!("error: {e}"),
-                    proposal: None,
-                },
-            };
-        }
-
-        if tool_name == "create_file" {
-            let Some(rel) = args
-                .get("path")
-                .and_then(|v| v.as_str())
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-            else {
-                return agent::ToolResult {
-                    ok: false,
-                    name: "create_file".into(),
-                    summary: "create_file: missing path".into(),
-                    content: "error: missing path".into(),
-                    proposal: None,
-                };
-            };
-            let summary = args
-                .get("summary")
-                .and_then(|v| v.as_str())
-                .unwrap_or("Create file");
-            let Some(content) = args.get("content").and_then(|v| v.as_str()) else {
-                return agent::ToolResult {
-                    ok: false,
-                    name: "create_file".into(),
-                    summary: "create_file: missing content".into(),
-                    content: "error: missing content".into(),
-                    proposal: None,
-                };
-            };
-            let path = match agent::resolve_new_file(root, rel) {
-                Ok(path) => path,
-                Err(e) => {
-                    return agent::ToolResult {
-                        ok: false,
-                        name: "create_file".into(),
-                        summary: format!("create_file {rel}: {e}"),
-                        content: format!("error: {e}"),
-                        proposal: None,
-                    };
-                }
-            };
-            if path.exists()
-                || self
-                    .buffers
-                    .iter()
-                    .any(|b| b.document.path().is_some_and(|p| paths_match(p, &path)))
-            {
-                return agent::ToolResult {
-                    ok: false,
-                    name: "create_file".into(),
-                    summary: format!("create_file {rel}: file already exists"),
-                    content: "error: file already exists (use propose_edit)".into(),
-                    proposal: None,
-                };
-            }
-            let new_text = crate::text_format::normalize(content.to_string());
-            let diff =
-                crate::diff::unified("", &new_text, &format!("a/{rel}"), &format!("b/{rel}"))
-                    .unwrap_or_else(|| "(no diff)".into());
-            let proposal = agent::EditProposal {
-                kind: agent::ProposalKind::CreateFile,
-                path: rel.to_string(),
-                summary: summary.to_string(),
-                base_text: String::new(),
-                new_text,
-                diff: diff.clone(),
-                base_hash: agent::hash_text(""),
-                existed: false,
-            };
-            let content = format!(
-                "PROPOSAL (not applied): {rel}\nsummary: {summary}\nstatus: pending user review\n\n{}\n\nTell the user to Accept or Reject this proposal in the Agent panel.",
-                proposal.diff
-            );
-            return agent::ToolResult {
-                ok: true,
-                name: "create_file".into(),
-                summary: format!("proposed create {rel}"),
-                content,
-                proposal: Some(proposal),
-            };
-        }
-
-        if tool_name == "delete_file" {
-            let Some(rel) = args
-                .get("path")
-                .and_then(|v| v.as_str())
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-            else {
-                return agent::ToolResult {
-                    ok: false,
-                    name: "delete_file".into(),
-                    summary: "delete_file: missing path".into(),
-                    content: "error: missing path".into(),
-                    proposal: None,
-                };
-            };
-            let summary = args
-                .get("summary")
-                .and_then(|v| v.as_str())
-                .unwrap_or("Delete file");
-            let path = match agent::resolve_existing(root, rel) {
-                Ok(p) => p,
-                Err(e) => {
-                    return agent::ToolResult {
-                        ok: false,
-                        name: "delete_file".into(),
-                        summary: format!("delete_file {rel}: {e}"),
-                        content: format!("error: {e}"),
-                        proposal: None,
-                    };
-                }
-            };
-            if path.is_dir() {
-                return agent::ToolResult {
-                    ok: false,
-                    name: "delete_file".into(),
-                    summary: format!("delete_file {rel}: is a directory"),
-                    content: "error: refusing to delete a directory".into(),
-                    proposal: None,
-                };
-            }
-            let (base_text, source_note) = if let Some(buf) = self
-                .buffers
-                .iter()
-                .find(|b| b.document.path().is_some_and(|p| paths_match(p, &path)))
-            {
-                (buf.editor.read(cx).value().to_string(), "open buffer")
-            } else {
-                let bytes = match std::fs::read(&path) {
-                    Ok(b) => b,
-                    Err(e) => {
-                        return agent::ToolResult {
-                            ok: false,
-                            name: "delete_file".into(),
-                            summary: format!("delete_file {rel}: {e}"),
-                            content: format!("error: {e}"),
-                            proposal: None,
-                        };
-                    }
-                };
-                if bytes.contains(&0) {
-                    return agent::ToolResult {
-                        ok: false,
-                        name: "delete_file".into(),
-                        summary: format!("delete_file {rel}: binary file"),
-                        content: "error: binary file (v1 supports UTF-8 text only)".into(),
-                        proposal: None,
-                    };
-                }
-                let text = match String::from_utf8(bytes) {
-                    Ok(t) => crate::text_format::normalize(t),
-                    Err(_) => {
-                        return agent::ToolResult {
-                            ok: false,
-                            name: "delete_file".into(),
-                            summary: format!("delete_file {rel}: not UTF-8"),
-                            content: "error: not UTF-8".into(),
-                            proposal: None,
-                        };
-                    }
-                };
-                (text, "disk")
-            };
-            let diff =
-                crate::diff::unified(&base_text, "", &format!("a/{rel}"), &format!("b/{rel}"))
-                    .unwrap_or_else(|| "(no diff)".into());
-            let proposal = agent::EditProposal {
-                kind: agent::ProposalKind::DeleteFile,
-                path: rel.to_string(),
-                summary: summary.to_string(),
-                base_text: base_text.clone(),
-                new_text: String::new(),
-                diff: diff.clone(),
-                base_hash: agent::hash_text(&base_text),
-                existed: true,
-            };
-            let content = format!(
-                "PROPOSAL (not applied): {rel}\nsource: {source_note}\nsummary: {summary}\nstatus: pending user review\n\n{}\n\nTell the user to Accept or Reject this proposal in the Agent panel.",
-                proposal.diff
-            );
-            return agent::ToolResult {
-                ok: true,
-                name: "delete_file".into(),
-                summary: format!("proposed delete {rel}"),
-                content,
-                proposal: Some(proposal),
-            };
-        }
-
-        agent::ToolResult {
-            ok: false,
-            name: tool_name.into(),
-            summary: format!("unsupported proposal tool: {tool_name}"),
-            content: format!("error: unsupported proposal tool: {tool_name}"),
-            proposal: None,
-        }
+                .find(|b| b.document.path().is_some_and(|p| paths_match(p, path)))
+                .map(|b| b.editor.read(cx).value().to_string())
+        })
     }
 
     pub(super) fn toggle_agent_panel(
@@ -2004,97 +1718,29 @@ async fn run_agent_turn(
             assistant_msg.tool_calls = Some(tool_calls);
             messages.push(assistant_msg);
 
+            let mut turn = TurnContext {
+                this: &this,
+                cx: &mut cx,
+                root: &root,
+                show_hidden,
+                cancel: &cancel,
+                assistant_index,
+            };
             for call in &accumulated.tool_calls {
-                if cancel.load(Ordering::Relaxed) {
-                    return Err(AgentRunError::Cancelled);
-                }
-                let name = call.name.clone();
-                let args = call.arguments.clone();
                 let tool_call_id = if call.id.is_empty() {
                     format!("call_{}", call.name)
                 } else {
                     call.id.clone()
                 };
-                let (result, proposal_state) = if name == "run_command" {
-                    (
-                        run_command_with_approval(&this, &mut cx, &root, &args, &cancel).await?,
-                        None,
-                    )
-                } else if name == "propose_edit" || name == "create_file" || name == "delete_file" {
-                    let root2 = root.clone();
-                    let args2 = args.clone();
-                    let name2tool = name.clone();
-                    let result = this
-                        .update(&mut cx, |workspace, cx| {
-                            workspace.build_proposal_from_args(&name2tool, &args2, &root2, cx)
-                        })
-                        .unwrap_or_else(|_| agent::ToolResult {
-                            ok: false,
-                            name: "proposal".into(),
-                            summary: "workspace unavailable".into(),
-                            content: "error: workspace unavailable".into(),
-                            proposal: None,
-                        });
-                    let made = result.proposal.clone().map(|proposal| {
-                        let id = this
-                            .update(&mut cx, |workspace, _cx| {
-                                let id = workspace.agent.next_proposal_id;
-                                workspace.agent.next_proposal_id += 1;
-                                id
-                            })
-                            .unwrap_or(0);
-                        ProposalState {
-                            id,
-                            proposal,
-                            status: ProposalStatus::Pending,
-                            message: None,
-                        }
-                    });
-                    (result, made)
-                } else {
-                    let root2 = root.clone();
-                    let name2 = name.clone();
-                    let args2 = args.clone();
-                    let result = cx
-                        .background_spawn(async move {
-                            agent::execute_tool(&name2, &args2, &root2, show_hidden)
-                        })
-                        .await;
-                    (result, None)
-                };
-
-                let summary = result.summary.clone();
-                // A command's output is the useful part even when it succeeds.
-                let detail = if result.ok && result.name != "run_command" {
-                    String::new()
-                } else {
-                    result.content.clone()
-                };
-                let ok = result.ok;
-                let name2 = result.name.clone();
-                let content = result.content.clone();
-                _ = this.update(&mut cx, |workspace, cx| {
-                    workspace.agent.items.push(AgentItem::Tool {
-                        name: name2.clone(),
-                        summary: summary.clone(),
-                        detail,
-                        ok,
-                    });
-                    if let Some(proposal) = proposal_state.as_ref() {
-                        workspace.stage_agent_mark(
-                            &root,
-                            &proposal.proposal,
-                            Some(AgentMark::Proposed),
-                            cx,
-                        );
-                    }
-                    if let Some(proposal) = proposal_state.clone() {
-                        workspace.agent.items.push(AgentItem::Proposal(proposal));
-                    }
-                    cx.notify();
-                });
-                messages.push(ChatMessage::tool_result(tool_call_id, content));
-                fit_messages_to_budget(&mut messages, MAX_PROMPT_CHARS);
+                run_tool_call(
+                    &mut turn,
+                    &mut messages,
+                    &call.name,
+                    &call.arguments,
+                    &tool_call_id,
+                    false,
+                )
+                .await?;
             }
             continue;
         }
@@ -2112,94 +1758,23 @@ async fn run_agent_turn(
                 cx.notify();
             });
             messages.push(ChatMessage::assistant(accumulated.text.clone()));
-            let name = call.name.clone();
-            let args = call.arguments.clone();
-            let (result, proposal_state) = if name == "run_command" {
-                (
-                    run_command_with_approval(&this, &mut cx, &root, &args, &cancel).await?,
-                    None,
-                )
-            } else if name == "propose_edit" || name == "create_file" || name == "delete_file" {
-                let root2 = root.clone();
-                let args2 = args.clone();
-                let name2tool = name.clone();
-                let result = this
-                    .update(&mut cx, |workspace, cx| {
-                        workspace.build_proposal_from_args(&name2tool, &args2, &root2, cx)
-                    })
-                    .unwrap_or_else(|_| agent::ToolResult {
-                        ok: false,
-                        name: "proposal".into(),
-                        summary: "workspace unavailable".into(),
-                        content: "error: workspace unavailable".into(),
-                        proposal: None,
-                    });
-                let made = result.proposal.clone().map(|proposal| {
-                    let id = this
-                        .update(&mut cx, |workspace, _cx| {
-                            let id = workspace.agent.next_proposal_id;
-                            workspace.agent.next_proposal_id += 1;
-                            id
-                        })
-                        .unwrap_or(0);
-                    ProposalState {
-                        id,
-                        proposal,
-                        status: ProposalStatus::Pending,
-                        message: None,
-                    }
-                });
-                (result, made)
-            } else {
-                let root2 = root.clone();
-                let name2 = name.clone();
-                let args2 = args.clone();
-                let result = cx
-                    .background_spawn(async move {
-                        agent::execute_tool(&name2, &args2, &root2, show_hidden)
-                    })
-                    .await;
-                (result, None)
+            let mut turn = TurnContext {
+                this: &this,
+                cx: &mut cx,
+                root: &root,
+                show_hidden,
+                cancel: &cancel,
+                assistant_index,
             };
-            let summary = result.summary.clone();
-            // A command's output is the useful part even when it succeeds.
-            let detail = if result.ok && result.name != "run_command" {
-                String::new()
-            } else {
-                result.content.clone()
-            };
-            let ok = result.ok;
-            let name2 = result.name.clone();
-            let content = result.content.clone();
-            _ = this.update(&mut cx, |workspace, cx| {
-                workspace.agent.items.push(AgentItem::Tool {
-                    name: name2.clone(),
-                    summary,
-                    detail,
-                    ok,
-                });
-                if let Some(proposal) = proposal_state.as_ref() {
-                    workspace.stage_agent_mark(
-                        &root,
-                        &proposal.proposal,
-                        Some(AgentMark::Proposed),
-                        cx,
-                    );
-                }
-                if let Some(proposal) = proposal_state.clone() {
-                    workspace.agent.items.push(AgentItem::Proposal(proposal));
-                }
-                if let Some(AgentItem::Assistant(text)) =
-                    workspace.agent.items.get_mut(assistant_index)
-                {
-                    text.clear();
-                }
-                cx.notify();
-            });
-            messages.push(ChatMessage::user(format!(
-                "Tool result for {name2}:\n{content}\n\nNow answer the user's request using this result."
-            )));
-            fit_messages_to_budget(&mut messages, MAX_PROMPT_CHARS);
+            run_tool_call(
+                &mut turn,
+                &mut messages,
+                &call.name,
+                &call.arguments,
+                "",
+                true,
+            )
+            .await?;
             continue;
         }
 
@@ -2217,6 +1792,128 @@ async fn run_agent_turn(
         });
         return Ok(mode);
     }
+}
+
+/// Everything a tool call runs against: the workspace handle, the window
+/// context it updates, and the turn's root, cancel flag and display state.
+struct TurnContext<'a> {
+    this: &'a WeakEntity<Workspace>,
+    cx: &'a mut gpui::AsyncWindowContext,
+    root: &'a Path,
+    show_hidden: bool,
+    cancel: &'a Arc<AtomicBool>,
+    assistant_index: usize,
+}
+
+/// Runs one tool call: dispatch it, record it in the panel, and append its
+/// result to `messages`. Shared by the native tool-call loop and the
+/// prompted-mode fallback, which used to duplicate all of this.
+///
+/// `prompted` picks the message shape — a tool-role result for native mode,
+/// a user message for prompted mode, which has no tool role.
+async fn run_tool_call(
+    turn: &mut TurnContext<'_>,
+    messages: &mut Vec<ChatMessage>,
+    name: &str,
+    args: &str,
+    tool_call_id: &str,
+    prompted: bool,
+) -> Result<(), AgentRunError> {
+    let this = turn.this;
+    let cx = &mut *turn.cx;
+    let root = turn.root;
+    let show_hidden = turn.show_hidden;
+    let cancel = turn.cancel;
+    let assistant_index = turn.assistant_index;
+    if cancel.load(Ordering::Relaxed) {
+        return Err(AgentRunError::Cancelled);
+    }
+    let (result, proposal_state) = if name == "run_command" {
+        (
+            run_command_with_approval(this, cx, root, args, cancel).await?,
+            None,
+        )
+    } else if matches!(name, "propose_edit" | "create_file" | "delete_file") {
+        let proposal_root = root.to_path_buf();
+        let result = this
+            .update(cx, |workspace, cx| {
+                workspace.build_proposal_from_args(name, args, &proposal_root, cx)
+            })
+            .unwrap_or_else(|_| agent::ToolResult {
+                ok: false,
+                name: "proposal".into(),
+                summary: "workspace unavailable".into(),
+                content: "error: workspace unavailable".into(),
+                proposal: None,
+            });
+        let made = result.proposal.clone().map(|proposal| {
+            let id = this
+                .update(cx, |workspace, _cx| {
+                    let id = workspace.agent.next_proposal_id;
+                    workspace.agent.next_proposal_id += 1;
+                    id
+                })
+                .unwrap_or(0);
+            ProposalState {
+                id,
+                proposal,
+                status: ProposalStatus::Pending,
+                message: None,
+            }
+        });
+        (result, made)
+    } else {
+        let tool_root = root.to_path_buf();
+        let tool_name = name.to_string();
+        let tool_args = args.to_string();
+        let result = cx
+            .background_spawn(async move {
+                agent::execute_tool(&tool_name, &tool_args, &tool_root, show_hidden)
+            })
+            .await;
+        (result, None)
+    };
+
+    let summary = result.summary.clone();
+    // A command's output is the useful part even when it succeeds.
+    let detail = if result.ok && result.name != "run_command" {
+        String::new()
+    } else {
+        result.content.clone()
+    };
+    let ok = result.ok;
+    let tool_name = result.name.clone();
+    let content = result.content.clone();
+    _ = this.update(cx, |workspace, cx| {
+        workspace.agent.items.push(AgentItem::Tool {
+            name: tool_name.clone(),
+            summary: summary.clone(),
+            detail,
+            ok,
+        });
+        if let Some(proposal) = proposal_state.as_ref() {
+            workspace.stage_agent_mark(root, &proposal.proposal, Some(AgentMark::Proposed), cx);
+        }
+        if let Some(proposal) = proposal_state.clone() {
+            workspace.agent.items.push(AgentItem::Proposal(proposal));
+        }
+        if prompted
+            && let Some(AgentItem::Assistant(text)) = workspace.agent.items.get_mut(assistant_index)
+        {
+            // The panel showed "Using tool..."; the result replaces it.
+            text.clear();
+        }
+        cx.notify();
+    });
+    if prompted {
+        messages.push(ChatMessage::user(format!(
+            "Tool result for {tool_name}:\n{content}\n\nNow answer the user's request using this result."
+        )));
+    } else {
+        messages.push(ChatMessage::tool_result(tool_call_id.to_string(), content));
+    }
+    fit_messages_to_budget(messages, MAX_PROMPT_CHARS);
+    Ok(())
 }
 
 /// Character budget for one agent request. Local models have small context

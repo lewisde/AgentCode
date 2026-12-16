@@ -85,10 +85,8 @@ fn find_in_files_opens_the_match_at_its_line(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let found = cx.update(|cx| workspace.read(cx).find_in_files.matches.clone());
     assert_eq!(found.len(), 1);
-    assert_eq!(
-        (found[0].file.as_str(), found[0].line, found[0].column),
-        ("src/lib.rs", 2, 11)
-    );
+    assert_eq!(found[0].file, std::path::PathBuf::from("src/lib.rs"));
+    assert_eq!((found[0].line, found[0].column), (2, 11));
 
     press(cx, handle, "enter");
     assert!(!dialog_open(cx, handle));

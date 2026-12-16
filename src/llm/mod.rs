@@ -4,11 +4,8 @@
 //! other servers that expose the OpenAI HTTP surface. This build speaks plain
 //! HTTP only; cloud providers and TLS come later behind the same client API.
 
-// Phase 0 wires the transport behind the AI settings: model listing, chat,
-// and SSE streaming, all covered by tests against a local test server. The
-// editor-facing callers (inline completion, agent) arrive with those features,
-// so the client stays compiled before they have callers.
-#![allow(dead_code)]
+// Phase 0 wired the transport behind the AI settings: model listing, chat,
+// and SSE streaming, all covered by tests against a local test server.
 
 pub(crate) mod stream;
 mod types;
@@ -20,13 +17,6 @@ pub use types::*;
 pub enum CompletionEndpoint {
     Fim,
     Chat,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum FimSupport {
-    Unknown,
-    Supported,
-    Unsupported,
 }
 
 use std::time::Duration;
@@ -147,7 +137,9 @@ pub struct Client {
     model: Option<String>,
     completion_model: Option<String>,
     request_timeout: Duration,
-    resolved_completion_model: std::sync::Arc<tokio::sync::Mutex<Option<String>>>,
+    /// The server's first advertised model, cached once both chat and
+    /// completions fall back to it.
+    resolved_default_model: std::sync::Arc<tokio::sync::Mutex<Option<String>>>,
 }
 
 impl Client {
@@ -208,7 +200,7 @@ impl Client {
             model: non_empty(settings.chat_model.as_deref()).map(str::to_string),
             completion_model: non_empty(settings.completion_model.as_deref()).map(str::to_string),
             request_timeout,
-            resolved_completion_model: std::sync::Arc::new(tokio::sync::Mutex::new(None)),
+            resolved_default_model: std::sync::Arc::new(tokio::sync::Mutex::new(None)),
         })
     }
 
@@ -232,7 +224,7 @@ impl Client {
         if let Some(model) = self.completion_model.clone().or_else(|| self.model.clone()) {
             return Ok(model);
         }
-        if let Some(model) = self.resolved_completion_model.lock().await.clone() {
+        if let Some(model) = self.resolved_default_model.lock().await.clone() {
             return Ok(model);
         }
         let mut models = self.list_models().await?;
@@ -243,7 +235,7 @@ impl Client {
             ));
         }
         let model = models.remove(0);
-        *self.resolved_completion_model.lock().await = Some(model.clone());
+        *self.resolved_default_model.lock().await = Some(model.clone());
         Ok(model)
     }
 
@@ -496,6 +488,11 @@ impl Client {
         if let Some(model) = &self.model {
             return Ok(model.clone());
         }
+        // The same "server's first model" fallback completions use, so share
+        // the cache rather than asking for the model list on every turn.
+        if let Some(model) = self.resolved_default_model.lock().await.clone() {
+            return Ok(model);
+        }
         let mut models = self.list_models().await?;
         if models.is_empty() {
             return Err(LlmError::Config(
@@ -503,7 +500,9 @@ impl Client {
                     .into(),
             ));
         }
-        Ok(models.remove(0))
+        let model = models.remove(0);
+        *self.resolved_default_model.lock().await = Some(model.clone());
+        Ok(model)
     }
 }
 
