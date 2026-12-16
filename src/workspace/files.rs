@@ -89,10 +89,12 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let open = self
-            .buffers
-            .iter()
-            .position(|buffer| buffer.document.path() == Some(path));
+        let open = self.buffers.iter().position(|buffer| {
+            buffer
+                .document
+                .path()
+                .is_some_and(|open| super::agent_panel::paths_match(open, path))
+        });
         if let Some(index) = open {
             self.activate(index, window, cx);
         }

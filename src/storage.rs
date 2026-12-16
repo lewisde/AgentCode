@@ -285,33 +285,50 @@ pub fn to_json<T: Serialize>(value: &T) -> String {
 /// Writes through a temporary file and a rename, so a crash never leaves a half-written file.
 pub fn write_atomic(path: &Path, contents: &str) -> io::Result<()> {
     if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
         #[cfg(unix)]
         {
-            use std::os::unix::fs::PermissionsExt as _;
-            let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+            use std::os::unix::fs::DirBuilderExt as _;
+            // Create with 0700 from the start, so there is no window where the
+            // directory is world-readable.
+            let mut builder = std::fs::DirBuilder::new();
+            builder.recursive(true).mode(0o700);
+            builder.create(dir)?;
+        }
+        #[cfg(not(unix))]
+        {
+            std::fs::create_dir_all(dir)?;
         }
     }
     let nonce = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    let tmp = path.with_extension(format!("json.tmp.{nonce}"));
-    {
+    let tmp = path.with_extension(format!("json.tmp.{}-{nonce}", std::process::id()));
+    let write = || -> io::Result<()> {
         use std::io::Write as _;
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&tmp)?;
-        file.write_all(contents.as_bytes())?;
-        file.sync_all()?;
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
         #[cfg(unix)]
         {
-            use std::os::unix::fs::PermissionsExt as _;
-            let _ = file.set_permissions(std::fs::Permissions::from_mode(0o600));
+            use std::os::unix::fs::OpenOptionsExt as _;
+            // The file may hold unsaved buffer text (session.json), so keep it
+            // private from the moment it is created rather than chmod-ing later.
+            options.mode(0o600);
         }
+        let mut file = options.open(&tmp)?;
+        file.write_all(contents.as_bytes())?;
+        file.sync_all()?;
+        Ok(())
+    };
+    if let Err(err) = write() {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(err);
     }
-    std::fs::rename(&tmp, path)
+    if let Err(err) = std::fs::rename(&tmp, path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(err);
+    }
+    Ok(())
 }
 
 #[cfg(test)]

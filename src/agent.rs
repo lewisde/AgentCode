@@ -220,7 +220,7 @@ pub fn system_prompt(root: &Path, mode: ToolMode) -> String {
         root.display()
     );
     if mode == ToolMode::Prompted {
-        prompt.push_str("\n\nTOOL CALL MODE:\nIf you need a tool, respond with ONLY a JSON object:\n{\"tool_call\":{\"name\":\"list_files|read_file|search_files|find_relevant_files|run_command|propose_edit\",\"arguments\":{...}}}\nNo markdown fences. No extra text.\nAfter tool results are provided, answer the user normally.");
+        prompt.push_str("\n\nTOOL CALL MODE:\nIf you need a tool, respond with ONLY a JSON object:\n{\"tool_call\":{\"name\":\"list_files|read_file|search_files|find_relevant_files|run_command|propose_edit|create_file|delete_file\",\"arguments\":{...}}}\nNo markdown fences. No extra text.\nAfter tool results are provided, answer the user normally.");
     }
     prompt
 }
@@ -240,7 +240,7 @@ struct PromptedCall {
 pub fn parse_prompted_tool_call(text: &str) -> Option<AccumulatedToolCall> {
     let trimmed = text.trim();
     let candidate = strip_code_fence(trimmed);
-    let value: serde_json::Value = serde_json::from_str(candidate).ok()?;
+    let value: serde_json::Value = serde_json::from_str(candidate.as_ref()).ok()?;
     let parsed: PromptedToolCall = serde_json::from_value(value).ok()?;
     Some(AccumulatedToolCall {
         id: format!("prompted-{}", parsed.tool_call.name),
@@ -249,27 +249,21 @@ pub fn parse_prompted_tool_call(text: &str) -> Option<AccumulatedToolCall> {
     })
 }
 
-fn strip_code_fence(text: &str) -> &str {
+fn strip_code_fence(text: &str) -> std::borrow::Cow<'_, str> {
     let trimmed = text.trim();
-    if !trimmed.starts_with("```") {
-        return trimmed;
-    }
-    let mut lines = trimmed.lines();
-    let _first = lines.next();
-    let rest: Vec<&str> = lines.collect();
-    if let Some(last) = rest.last()
-        && last.trim() == "```"
-    {
-        return rest[..rest.len() - 1]
-            .join(
-                "
-",
-            )
-            .leak();
-    }
-    trimmed
+    let Some(rest) = trimmed.strip_prefix("```") else {
+        return std::borrow::Cow::Borrowed(trimmed);
+    };
+    // Drop the info string on the opening fence line.
+    let Some((_info, rest)) = rest.split_once('\n') else {
+        return std::borrow::Cow::Borrowed(trimmed);
+    };
+    let rest = rest.trim_end();
+    let Some(inner) = rest.strip_suffix("```") else {
+        return std::borrow::Cow::Borrowed(trimmed);
+    };
+    std::borrow::Cow::Owned(inner.trim_end_matches(['\r', '\n']).to_string())
 }
-
 pub fn looks_like_tool_unsupported(err: &crate::llm::LlmError) -> bool {
     match err {
         crate::llm::LlmError::HttpStatus { status, body } => {
@@ -500,7 +494,7 @@ fn propose_edit_tool(
     }
 }
 
-fn resolve_new_file(root: &Path, rel: &str) -> Result<PathBuf, String> {
+pub fn resolve_new_file(root: &Path, rel: &str) -> Result<PathBuf, String> {
     let root = root
         .canonicalize()
         .map_err(|e| format!("workspace root unavailable: {e}"))?;
@@ -526,7 +520,11 @@ fn resolve_new_file(root: &Path, rel: &str) -> Result<PathBuf, String> {
     let name = joined
         .file_name()
         .ok_or_else(|| "invalid file path".to_string())?;
-    Ok(parent.join(name))
+    let path = parent.join(name);
+    if is_denied(&path) {
+        return Err("path is denied by agent safety rules".into());
+    }
+    Ok(path)
 }
 
 fn create_file_tool(
@@ -850,7 +848,13 @@ fn read_file_tool(args: &serde_json::Value, root: &Path) -> (bool, String, Strin
     {
         let mut line = (*line).to_string();
         if line.len() > 500 {
-            line.truncate(500);
+            // Byte 500 can land inside a multi-byte character, and
+            // String::truncate panics off a char boundary.
+            let mut cut = 500;
+            while cut > 0 && !line.is_char_boundary(cut) {
+                cut -= 1;
+            }
+            line.truncate(cut);
             line.push('…');
         }
         out.push_str(&format!("{:>5} | {}\n", i + 1, line));
@@ -899,6 +903,18 @@ fn search_files_tool(
             .collect();
         (root.to_path_buf(), files)
     };
+    // Symlinks inside the workspace can point outside it; only search files
+    // that still canonicalize to the root and pass the deny rules.
+    let root_canon = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    let files: Vec<String> = files
+        .into_iter()
+        .filter(|file| {
+            root.join(file)
+                .canonicalize()
+                .map(|path| path.starts_with(&root_canon) && !is_denied(&path))
+                .unwrap_or(false)
+        })
+        .collect();
     let hits = file_search::search(&search_root, &files, query, limit, || false);
     let mut out = format!("query: {query}\nmatches: {}\n", hits.len());
     for m in &hits {
@@ -951,17 +967,28 @@ pub fn resolve_existing(root: &Path, rel: &str) -> Result<PathBuf, String> {
 }
 
 fn is_denied(path: &Path) -> bool {
+    // Never touch git internals or SSH material, whether the path already
+    // exists or the agent is asking to create it.
+    if path.components().any(|component| {
+        component
+            .as_os_str()
+            .to_str()
+            .is_some_and(|name| matches!(name.to_ascii_lowercase().as_str(), ".git" | ".ssh"))
+    }) {
+        return true;
+    }
     let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
         return false;
     };
     let lower = name.to_ascii_lowercase();
-    if lower == ".git" {
+    if lower == ".git" || lower.starts_with(".env") {
         return true;
     }
-    if lower.starts_with(".env") {
-        return true;
-    }
-    if lower == "id_rsa" || lower.starts_with("id_rsa.") {
+    if lower.starts_with("id_rsa")
+        || lower.starts_with("id_ed25519")
+        || lower.starts_with("id_ecdsa")
+        || lower.starts_with("id_dsa")
+    {
         return true;
     }
     if lower.ends_with(".pem") || lower.ends_with(".key") {
@@ -972,7 +999,6 @@ fn is_denied(path: &Path) -> bool {
     }
     false
 }
-
 pub fn parse_command_args(args: &serde_json::Value) -> Result<(String, String), String> {
     let Some(command) = arg_str(args, "command") else {
         return Err("missing command".into());
@@ -993,7 +1019,17 @@ pub fn parse_command_args(args: &serde_json::Value) -> Result<(String, String), 
 /// Runs an already-approved command in `root`, capturing both output streams
 /// and killing the process after `timeout`.
 pub fn run_command_tool(command: &str, root: &Path, timeout: Duration) -> ToolResult {
-    let (ok, summary, content) = execute_command(command, root, timeout);
+    run_command_tool_cancellable(command, root, timeout, None)
+}
+
+/// Like [`run_command_tool`], but stops the command when `cancel` is set.
+pub fn run_command_tool_cancellable(
+    command: &str,
+    root: &Path,
+    timeout: Duration,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
+) -> ToolResult {
+    let (ok, summary, content) = execute_command(command, root, timeout, cancel);
     ToolResult {
         ok,
         name: "run_command".into(),
@@ -1003,9 +1039,12 @@ pub fn run_command_tool(command: &str, root: &Path, timeout: Duration) -> ToolRe
     }
 }
 
-fn execute_command(command: &str, root: &Path, timeout: Duration) -> (bool, String, String) {
-    use std::io::Read as _;
-
+fn execute_command(
+    command: &str,
+    root: &Path,
+    timeout: Duration,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
+) -> (bool, String, String) {
     let mut process = if cfg!(windows) {
         let mut cmd = std::process::Command::new("cmd");
         cmd.arg("/C").arg(command);
@@ -1013,6 +1052,14 @@ fn execute_command(command: &str, root: &Path, timeout: Duration) -> (bool, Stri
     } else {
         let mut cmd = std::process::Command::new("sh");
         cmd.arg("-c").arg(command);
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt as _;
+            // Run in its own process group so a timeout or cancel can kill the
+            // whole tree. Grandchildren that inherit stdout would otherwise
+            // keep the pipes open past the deadline.
+            cmd.process_group(0);
+        }
         cmd
     };
     process
@@ -1032,39 +1079,38 @@ fn execute_command(command: &str, root: &Path, timeout: Duration) -> (bool, Stri
     };
 
     // Drain both pipes on helper threads so a chatty command cannot fill a
-    // pipe buffer and deadlock before the timeout fires.
-    let stdout = child.stdout.take().map(|mut pipe| {
-        std::thread::spawn(move || {
-            let mut text = String::new();
-            let _ = pipe.read_to_string(&mut text);
-            text
-        })
-    });
-    let stderr = child.stderr.take().map(|mut pipe| {
-        std::thread::spawn(move || {
-            let mut text = String::new();
-            let _ = pipe.read_to_string(&mut text);
-            text
-        })
-    });
+    // pipe buffer and deadlock before the timeout fires. Each stream is capped
+    // so a command like `yes` cannot exhaust memory before it is killed.
+    let stdout = child
+        .stdout
+        .take()
+        .map(|pipe| std::thread::spawn(move || read_capped(pipe, MAX_COMMAND_CAPTURE_BYTES)));
+    let stderr = child
+        .stderr
+        .take()
+        .map(|pipe| std::thread::spawn(move || read_capped(pipe, MAX_COMMAND_CAPTURE_BYTES)));
 
     let started = std::time::Instant::now();
     let mut timed_out = false;
+    let mut cancelled = false;
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break Some(status),
             Ok(None) => {
+                if cancel.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed)) {
+                    cancelled = true;
+                    kill_tree(&mut child);
+                    break None;
+                }
                 if started.elapsed() >= timeout {
-                    let _ = child.kill();
-                    let _ = child.wait();
+                    kill_tree(&mut child);
                     timed_out = true;
                     break None;
                 }
                 std::thread::sleep(Duration::from_millis(20));
             }
             Err(err) => {
-                let _ = child.kill();
-                let _ = child.wait();
+                kill_tree(&mut child);
                 return (
                     false,
                     format!("`{command}` failed"),
@@ -1092,6 +1138,15 @@ fn execute_command(command: &str, root: &Path, timeout: Duration) -> (bool, Stri
         content.push_str(&stderr);
     }
 
+    if cancelled {
+        let mut text = "cancelled by the user".to_string();
+        if !content.trim().is_empty() {
+            text.push('\n');
+            text.push_str(&content);
+        }
+        return (false, format!("`{command}` cancelled"), text);
+    }
+
     if timed_out {
         let mut text = format!("timed out after {}s", timeout.as_secs());
         if !content.trim().is_empty() {
@@ -1117,6 +1172,45 @@ fn execute_command(command: &str, root: &Path, timeout: Duration) -> (bool, Stri
         content = "(no output)".into();
     }
     (ok, summary, content)
+}
+
+/// Captured bytes kept per output stream. The tool result is trimmed again;
+/// this bound only stops the reader from accumulating without limit.
+const MAX_COMMAND_CAPTURE_BYTES: usize = 1024 * 1024;
+
+fn read_capped(mut pipe: impl std::io::Read, limit: usize) -> String {
+    let mut out = Vec::new();
+    let mut buffer = [0u8; 8192];
+    loop {
+        match pipe.read(&mut buffer) {
+            Ok(0) | Err(_) => break,
+            Ok(count) => {
+                let room = limit.saturating_sub(out.len());
+                if room > 0 {
+                    out.extend_from_slice(&buffer[..count.min(room)]);
+                }
+                if out.len() >= limit {
+                    // Keep draining so the child never blocks on a full pipe,
+                    // but stop growing the buffer.
+                    while matches!(pipe.read(&mut buffer), Ok(count) if count > 0) {}
+                    break;
+                }
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Kills the command and everything it started. On Unix the command runs in
+/// its own process group, so a negative pid reaches grandchildren that would
+/// otherwise keep the output pipes open.
+fn kill_tree(child: &mut std::process::Child) {
+    #[cfg(unix)]
+    unsafe {
+        libc::kill(-(child.id() as i32), libc::SIGKILL);
+    }
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 /// Splits a retrieval query into lowercase terms, dropping short words and
@@ -1160,9 +1254,15 @@ fn find_relevant_files_tool(
     let limit = (arg_u64(args, "limit").unwrap_or(8) as usize).clamp(1, 20);
     let mut ranked: Vec<(i64, String, String)> = Vec::new();
     let mut scanned = 0usize;
+    let root_canon = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
     for rel in file_index::list_files(root, show_hidden) {
         let path = root.join(&rel);
-        if is_denied(&path) {
+        // A symlink can point outside the workspace; resolve it before
+        // reading or ranking it, and apply the deny rules to the target.
+        let Ok(path) = path.canonicalize() else {
+            continue;
+        };
+        if !path.starts_with(&root_canon) || is_denied(&path) {
             continue;
         }
         let lower_path = rel.to_ascii_lowercase();
@@ -1253,6 +1353,92 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn read_file_tool_truncates_long_multibyte_lines_without_panicking() {
+        let root = temp_root("read-multibyte");
+        fs::write(root.join("wide.txt"), "é".repeat(600)).unwrap();
+        let result = execute_tool("read_file", r#"{"path":"wide.txt"}"#, &root, false);
+        assert!(result.ok, "{}", result.content);
+        assert!(result.content.contains('…'));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn create_file_tool_refuses_denied_paths() {
+        let root = temp_root("create-denied");
+        fs::create_dir_all(root.join(".git/hooks")).unwrap();
+        for path in [".git/hooks/pre-commit", ".env", "server.pem", "id_ed25519"] {
+            let args = serde_json::json!({"path": path, "content": "x"}).to_string();
+            let result = execute_tool("create_file", &args, &root, false);
+            assert!(!result.ok, "{path} should be denied");
+            assert!(result.content.contains("denied"), "{}", result.content);
+        }
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn search_tools_ignore_symlinks_that_escape_the_root() {
+        let root = temp_root("symlink");
+        let outside = temp_root("symlink-outside");
+        fs::write(outside.join("secret.txt"), "needle-outside\n").unwrap();
+        std::os::unix::fs::symlink(outside.join("secret.txt"), root.join("link.txt")).unwrap();
+        let result = execute_tool(
+            "search_files",
+            r#"{"query":"needle-outside","path":"."}"#,
+            &root,
+            false,
+        );
+        assert!(result.ok, "{}", result.content);
+        assert!(!result.content.contains("link.txt"), "{}", result.content);
+        let relevant = execute_tool(
+            "find_relevant_files",
+            r#"{"query":"needle-outside"}"#,
+            &root,
+            false,
+        );
+        assert!(relevant.ok, "{}", relevant.content);
+        assert!(
+            !relevant.content.contains("link.txt"),
+            "{}",
+            relevant.content
+        );
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&outside);
+    }
+
+    #[test]
+    fn prompted_tool_call_accepts_a_fenced_reply() {
+        let fenced = format!(
+            "{}json\n{{\"tool_call\":{{\"name\":\"read_file\",\"arguments\":{{\"path\":\"a.rs\"}}}}}}\n{}",
+            "\u{60}".repeat(3),
+            "\u{60}".repeat(3)
+        );
+        let call = parse_prompted_tool_call(&fenced).unwrap();
+        assert_eq!(call.name, "read_file");
+        assert!(call.arguments.contains("a.rs"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn run_command_timeout_kills_grandchildren() {
+        let root = temp_root("timeout-tree");
+        let started = std::time::Instant::now();
+        let result = run_command_tool(
+            "sleep 30 & echo started; wait",
+            &root,
+            Duration::from_millis(200),
+        );
+        assert!(!result.ok);
+        assert!(result.summary.contains("timed out"), "{}", result.summary);
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "took {:?}; a grandchild kept the pipes open",
+            started.elapsed()
+        );
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

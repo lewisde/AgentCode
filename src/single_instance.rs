@@ -17,13 +17,13 @@ pub struct Request {
 
 /// What a launch should do after trying to claim the socket.
 pub enum Claim {
-    /// This is the only AgenctCode. Requests from later launches arrive on the receiver.
+    /// This is the only AgentCode. Requests from later launches arrive on the receiver.
     Primary(mpsc::UnboundedReceiver<Request>),
-    /// Another AgenctCode took the paths. This process should exit.
+    /// Another AgentCode took the paths. This process should exit.
     Forwarded,
 }
 
-/// The endpoint name for the per-user AgenctCode instance.
+/// The endpoint name for the per-user AgentCode instance.
 pub fn socket_path() -> PathBuf {
     #[cfg(unix)]
     {
@@ -33,7 +33,11 @@ pub fn socket_path() -> PathBuf {
                 let user = std::env::var("USER")
                     .or_else(|_| std::env::var("USERNAME"))
                     .unwrap_or_else(|_| "user".into());
-                std::env::temp_dir().join(format!("agentcode-{user}.sock"))
+                // A per-user directory (created 0700) keeps another local user
+                // from pre-creating the socket or connecting to it.
+                std::env::temp_dir()
+                    .join(format!("agentcode-{user}"))
+                    .join("agentcode.sock")
             }
         }
     }
@@ -48,7 +52,7 @@ pub fn socket_path() -> PathBuf {
     }
 }
 
-/// Hands `request` to a running AgenctCode, or becomes the one that listens.
+/// Hands `request` to a running AgentCode, or becomes the one that listens.
 pub fn claim(socket: &Path, request: &Request) -> io::Result<Claim> {
     imp::claim(socket, request)
 }
@@ -118,15 +122,39 @@ mod imp {
     use std::path::Path;
 
     pub fn claim(socket: &Path, request: &Request) -> io::Result<Claim> {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        if let Some(dir) = socket.parent() {
+            prepare_socket_dir(dir)?;
+        }
         let listener = match UnixListener::bind(socket) {
-            Ok(listener) => listener,
+            Ok(listener) => {
+                let _ = std::fs::set_permissions(socket, std::fs::Permissions::from_mode(0o600));
+                listener
+            }
             Err(err) if err.kind() == io::ErrorKind::AddrInUse => match send(socket, request) {
                 Ok(()) => return Ok(Claim::Forwarded),
-                // Left over from an AgenctCode that crashed or was killed.
-                Err(_) => {
+                // Left over from an AgentCode that crashed or was killed. Only
+                // replace a socket we own, and only when nothing is listening.
+                Err(err)
+                    if matches!(
+                        err.kind(),
+                        io::ErrorKind::ConnectionRefused | io::ErrorKind::NotFound
+                    ) =>
+                {
+                    if !socket_owned_by_user(socket) {
+                        return Err(io::Error::new(
+                            io::ErrorKind::PermissionDenied,
+                            "single-instance socket is not owned by this user",
+                        ));
+                    }
                     std::fs::remove_file(socket)?;
-                    UnixListener::bind(socket)?
+                    let listener = UnixListener::bind(socket)?;
+                    let _ =
+                        std::fs::set_permissions(socket, std::fs::Permissions::from_mode(0o600));
+                    listener
                 }
+                Err(err) => return Err(err),
             },
             Err(err) => return Err(err),
         };
@@ -150,16 +178,47 @@ mod imp {
     /// can't hold: the token first (empty when there isn't one), then each path.
     fn send(socket: &Path, request: &Request) -> io::Result<()> {
         let mut stream = UnixStream::connect(socket)?;
+        stream.set_write_timeout(Some(std::time::Duration::from_secs(5)))?;
         let message = encode(request);
         stream.write_all(&message)?;
         stream.shutdown(std::net::Shutdown::Write)
     }
 
     fn receive(mut stream: UnixStream) -> io::Result<Request> {
+        // A peer that connects and never sends must not stall later launches.
+        stream.set_read_timeout(Some(std::time::Duration::from_secs(5)))?;
         let mut message = Vec::new();
         // Cap to avoid a local peer forcing unbounded allocation.
         (&mut stream).take(1024 * 1024).read_to_end(&mut message)?;
         Ok(decode(&message))
+    }
+
+    /// Creates the socket's directory private to this user and refuses to use
+    /// one that belongs to someone else.
+    fn prepare_socket_dir(dir: &Path) -> io::Result<()> {
+        use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _};
+
+        if !dir.exists() {
+            let mut builder = std::fs::DirBuilder::new();
+            builder.recursive(true).mode(0o700);
+            builder.create(dir)?;
+        }
+        let meta = std::fs::metadata(dir)?;
+        if meta.uid() != unsafe { libc::getuid() } {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "single-instance directory is not owned by this user",
+            ));
+        }
+        Ok(())
+    }
+
+    fn socket_owned_by_user(socket: &Path) -> bool {
+        use std::os::unix::fs::MetadataExt as _;
+
+        std::fs::symlink_metadata(socket)
+            .map(|meta| meta.uid() == unsafe { libc::getuid() })
+            .unwrap_or(false)
     }
 }
 
@@ -466,7 +525,7 @@ mod tests {
 
     fn socket(name: &str) -> PathBuf {
         PathBuf::from(format!(
-            r"\\.\pipe\AgenctCode-test-{}-{name}",
+            r"\\.\pipe\AgentCode-test-{}-{name}",
             std::process::id()
         ))
     }
@@ -501,10 +560,11 @@ mod tests {
     use super::*;
 
     fn socket(name: &str) -> PathBuf {
-        let path =
-            std::env::temp_dir().join(format!("AgenctCode-si-{}-{name}.sock", std::process::id()));
-        let _ = std::fs::remove_file(&path);
-        path
+        let dir =
+            std::env::temp_dir().join(format!("agentcode-si-test-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir.join("agentcode.sock")
     }
 
     #[test]

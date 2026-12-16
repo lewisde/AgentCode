@@ -105,7 +105,7 @@ pub fn init(custom_dir: PathBuf, cx: &mut App) {
     for source in BUNDLED {
         match parse_set(source) {
             Ok(themes) => bundled.extend(themes),
-            Err(err) => eprintln!("slate: a bundled theme failed to parse: {err}"),
+            Err(err) => eprintln!("agentcode: a bundled theme failed to parse: {err}"),
         }
     }
     if let Err(err) = std::fs::create_dir_all(&custom_dir) {

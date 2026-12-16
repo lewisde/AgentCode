@@ -77,7 +77,7 @@ impl Drop for AbortOnDrop {
     }
 }
 
-/// AgenctCode's default endpoint: an Ollama install on the local machine.
+/// AgentCode's default endpoint: an Ollama install on the local machine.
 pub const DEFAULT_BASE_URL: &str = "http://localhost:11434/v1";
 
 /// Local AI configuration, stored under `Settings::ai`.
@@ -196,6 +196,9 @@ impl Client {
         let http = reqwest::Client::builder()
             .connect_timeout(Duration::from_millis(settings.connect_timeout_ms.max(1)))
             .read_timeout(request_timeout)
+            // The base URL is validated as loopback above; a 3xx response
+            // must not forward source code or chat history to another host.
+            .redirect(reqwest::redirect::Policy::none())
             .build()
             .map_err(|err| LlmError::Config(format!("Couldn't build the HTTP client: {err}")))?;
 
@@ -682,6 +685,29 @@ mod tests {
         let client = client_for(base_url);
         let summary = futures::executor::block_on(client.summarize("old conversation")).unwrap();
         assert_eq!(summary, "short summary");
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn redirects_are_not_followed() {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind a test port");
+        let address = listener.local_addr().expect("test port");
+        let server = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().expect("accept a request");
+            let mut request = [0u8; 4096];
+            let _ = socket.read(&mut request);
+            let response = "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:9/evil\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+            socket
+                .write_all(response.as_bytes())
+                .expect("write the test response");
+        });
+        let client = client_for(format!("http://{address}/v1"));
+        let err = futures::executor::block_on(client.chat(&[ChatMessage::user("hello")], &[]))
+            .expect_err("a redirect must not be followed");
+        assert!(
+            matches!(err, LlmError::HttpStatus { status: 302, .. }),
+            "expected the 302 itself to surface, got {err:?}"
+        );
         server.join().unwrap();
     }
 

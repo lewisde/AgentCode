@@ -151,7 +151,7 @@ impl Workspace {
                 return;
             }
         };
-        let child = match pair.slave.spawn_command(command) {
+        let mut child = match pair.slave.spawn_command(command) {
             Ok(child) => child,
             Err(err) => {
                 window.push_notification(
@@ -164,6 +164,8 @@ impl Workspace {
         let reader = match pair.master.try_clone_reader() {
             Ok(reader) => reader,
             Err(err) => {
+                // Don't leave the shell running without a reader or writer.
+                let _ = child.kill();
                 window.push_notification(
                     Notification::error(format!("Terminal: couldn't read from the PTY: {err}")),
                     cx,
@@ -174,6 +176,7 @@ impl Workspace {
         let writer = match pair.master.take_writer() {
             Ok(writer) => writer,
             Err(err) => {
+                let _ = child.kill();
                 window.push_notification(
                     Notification::error(format!("Terminal: couldn't write to the PTY: {err}")),
                     cx,
@@ -201,30 +204,48 @@ impl Workspace {
         self.terminal_input
             .update(cx, |input, cx| input.set_value("", window, cx));
 
-        let (tx, rx) = futures::channel::mpsc::unbounded::<TerminalEvent>();
-        let data_tx = tx.clone();
+        // Bounded, so a command that writes faster than the UI can render
+        // backpressures through the PTY instead of growing a queue until the
+        // process runs out of memory.
+        let (tx, rx) = futures::channel::mpsc::channel::<TerminalEvent>(256);
+        let mut data_tx = tx.clone();
         let mut reader = reader;
         std::thread::spawn(move || {
             let mut buffer = [0u8; 8192];
-            loop {
+            'read: loop {
                 match std::io::Read::read(&mut reader, &mut buffer) {
                     Ok(0) | Err(_) => break,
                     Ok(count) => {
-                        if data_tx
-                            .unbounded_send(TerminalEvent::Data(buffer[..count].to_vec()))
-                            .is_err()
-                        {
-                            break;
+                        let mut event = TerminalEvent::Data(buffer[..count].to_vec());
+                        loop {
+                            match data_tx.try_send(event) {
+                                Ok(()) => break,
+                                Err(err) if err.is_full() => {
+                                    std::thread::sleep(std::time::Duration::from_millis(5));
+                                    event = err.into_inner();
+                                }
+                                Err(_) => break 'read,
+                            }
                         }
                     }
                 }
             }
         });
 
-        let mut child = child;
+        let mut tx = tx;
         std::thread::spawn(move || {
             let code = child.wait().ok().map(|status| status.exit_code() as i32);
-            let _ = tx.unbounded_send(TerminalEvent::Exit(code));
+            let mut event = TerminalEvent::Exit(code);
+            loop {
+                match tx.try_send(event) {
+                    Ok(()) => break,
+                    Err(err) if err.is_full() => {
+                        std::thread::sleep(std::time::Duration::from_millis(5));
+                        event = err.into_inner();
+                    }
+                    Err(_) => break,
+                }
+            }
         });
 
         cx.spawn_in(window, async move |this, cx| {

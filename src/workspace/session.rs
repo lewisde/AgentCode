@@ -69,9 +69,11 @@ struct QueuedSnapshot {
 }
 
 /// Owns the background task that serializes and writes session snapshots.
-/// Keeps only the latest queued snapshot (coalescing) to avoid unbounded work.
+/// Only the newest pending snapshot is kept (coalescing), so a burst of edits
+/// never accumulates stale snapshots and never drops the latest one.
 pub(super) struct SessionWriter {
-    tx: mpsc::Sender<QueuedSnapshot>,
+    latest: Arc<Mutex<Option<QueuedSnapshot>>>,
+    wake: mpsc::Sender<()>,
     next_seq: AtomicU64,
     written: Arc<Mutex<u64>>,
     _task: Task<()>,
@@ -79,29 +81,38 @@ pub(super) struct SessionWriter {
 
 impl SessionWriter {
     fn new(path: PathBuf, cx: &App) -> Self {
-        let (tx, mut rx) = mpsc::channel::<QueuedSnapshot>(1);
+        let (wake, mut wake_rx) = mpsc::channel::<()>(1);
+        let latest: Arc<Mutex<Option<QueuedSnapshot>>> = Arc::new(Mutex::new(None));
+        let worker_latest = latest.clone();
         let written = Arc::new(Mutex::new(0));
         let worker_written = written.clone();
         let task = cx.background_spawn(async move {
-            while let Some(mut latest) = rx.next().await {
-                // `try_recv` yields the item directly and reports emptiness as an
-                // Err, unlike `try_next`, which yielded an Option.
-                while let Ok(next) = rx.try_recv() {
-                    latest = next;
+            while wake_rx.next().await.is_some() {
+                loop {
+                    let queued = worker_latest
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner())
+                        .take();
+                    let Some(latest) = queued else {
+                        break;
+                    };
+                    let mut last = worker_written
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    if latest.seq <= *last {
+                        continue;
+                    }
+                    let json = storage::to_json(&latest.snapshot.into_session());
+                    if let Err(err) = storage::write_atomic(&path, &json) {
+                        eprintln!("agentcode: couldn't write {}: {err}", path.display());
+                    }
+                    *last = latest.seq;
                 }
-                let json = storage::to_json(&latest.snapshot.into_session());
-                let mut last = worker_written.lock().unwrap();
-                if latest.seq <= *last {
-                    continue;
-                }
-                if let Err(err) = storage::write_atomic(&path, &json) {
-                    eprintln!("agentcode: couldn't write {}: {err}", path.display());
-                }
-                *last = latest.seq;
             }
         });
         Self {
-            tx,
+            latest,
+            wake,
             next_seq: AtomicU64::new(0),
             written,
             _task: task,
@@ -114,14 +125,22 @@ impl SessionWriter {
 
     fn send(&mut self, snapshot: SessionSnapshot) {
         let seq = self.next_seq();
-        let queued = QueuedSnapshot { seq, snapshot };
-        let _ = self.tx.try_send(queued);
+        *self
+            .latest
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) =
+            Some(QueuedSnapshot { seq, snapshot });
+        // One pending wake-up is enough: the worker drains the slot in a loop.
+        let _ = self.wake.try_send(());
     }
 
     /// Writes on the calling thread, superseding any snapshot queued earlier.
     fn write_now(&self, path: &Path, json: &str) {
         let seq = self.next_seq();
-        let mut last = self.written.lock().unwrap();
+        let mut last = self
+            .written
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         if let Err(err) = storage::write_atomic(path, json) {
             eprintln!("agentcode: couldn't write {}: {err}", path.display());
         }

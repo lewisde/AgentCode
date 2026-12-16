@@ -192,15 +192,20 @@ impl Workspace {
                         return;
                     }
                 };
-                let current = if let Some(buf) = self
+                let (current, disk_ending) = if let Some(buf) = self
                     .buffers
                     .iter()
                     .find(|b| b.document.path().is_some_and(|p| paths_match(p, &path)))
                 {
-                    buf.editor.read(cx).value().to_string()
+                    (buf.editor.read(cx).value().to_string(), None)
                 } else {
                     match std::fs::read_to_string(&path) {
-                        Ok(t) => crate::text_format::normalize(t),
+                        Ok(t) => {
+                            // Keep the file's existing line endings when this
+                            // edit is written straight to disk.
+                            let ending = crate::text_format::LineEnding::detect(&t);
+                            (crate::text_format::normalize(t), Some(ending))
+                        }
                         Err(e) => {
                             self.set_proposal_status(
                                 idx,
@@ -274,7 +279,7 @@ impl Workspace {
                 match crate::document::write_text(
                     &path,
                     &proposal.new_text,
-                    crate::text_format::LineEnding::default(),
+                    disk_ending.unwrap_or_default(),
                 ) {
                     Ok(()) => self.set_proposal_status(
                         idx,
@@ -291,64 +296,18 @@ impl Workspace {
                 }
             }
             agent::ProposalKind::CreateFile => {
-                let rel_path = std::path::PathBuf::from(&proposal.path);
-                let joined = if rel_path.is_absolute() {
-                    rel_path
-                } else {
-                    root.join(&rel_path)
-                };
-                let Some(parent) = joined.parent() else {
-                    self.set_proposal_status(
-                        idx,
-                        ProposalStatus::Stale,
-                        Some("Invalid file path.".into()),
-                        cx,
-                    );
-                    return;
-                };
-                let parent = match parent.canonicalize() {
-                    Ok(p) => p,
+                let path = match agent::resolve_new_file(&root, &proposal.path) {
+                    Ok(path) => path,
                     Err(e) => {
                         self.set_proposal_status(
                             idx,
                             ProposalStatus::Stale,
-                            Some(format!("Parent directory unavailable: {e}")),
+                            Some(format!("Invalid file path: {e}")),
                             cx,
                         );
                         return;
                     }
                 };
-                let root_canon = match root.canonicalize() {
-                    Ok(p) => p,
-                    Err(e) => {
-                        self.set_proposal_status(
-                            idx,
-                            ProposalStatus::Stale,
-                            Some(format!("Workspace root unavailable: {e}")),
-                            cx,
-                        );
-                        return;
-                    }
-                };
-                if !parent.starts_with(&root_canon) {
-                    self.set_proposal_status(
-                        idx,
-                        ProposalStatus::Stale,
-                        Some("Path escapes workspace root.".into()),
-                        cx,
-                    );
-                    return;
-                }
-                let Some(name) = joined.file_name() else {
-                    self.set_proposal_status(
-                        idx,
-                        ProposalStatus::Stale,
-                        Some("Invalid file path.".into()),
-                        cx,
-                    );
-                    return;
-                };
-                let path = parent.join(name);
                 if path.exists()
                     || self
                         .buffers
@@ -413,7 +372,7 @@ impl Workspace {
                 let current = if let Some(buf) = self
                     .buffers
                     .iter()
-                    .find(|b| b.document.path() == Some(path.as_path()))
+                    .find(|b| b.document.path().is_some_and(|p| paths_match(p, &path)))
                 {
                     buf.editor.read(cx).value().to_string()
                 } else {
@@ -820,61 +779,23 @@ impl Workspace {
                     proposal: None,
                 };
             };
-            let rel_path = std::path::PathBuf::from(rel);
-            let joined = if rel_path.is_absolute() {
-                rel_path
-            } else {
-                root.join(&rel_path)
-            };
-            let parent = joined.parent().unwrap_or(root);
-            let parent = match parent.canonicalize() {
-                Ok(p) => p,
+            let path = match agent::resolve_new_file(root, rel) {
+                Ok(path) => path,
                 Err(e) => {
                     return agent::ToolResult {
                         ok: false,
                         name: "create_file".into(),
                         summary: format!("create_file {rel}: {e}"),
-                        content: format!("error: parent directory unavailable: {e}"),
+                        content: format!("error: {e}"),
                         proposal: None,
                     };
                 }
             };
-            let root_canon = match root.canonicalize() {
-                Ok(p) => p,
-                Err(e) => {
-                    return agent::ToolResult {
-                        ok: false,
-                        name: "create_file".into(),
-                        summary: format!("create_file: {e}"),
-                        content: format!("error: workspace root unavailable: {e}"),
-                        proposal: None,
-                    };
-                }
-            };
-            if !parent.starts_with(&root_canon) {
-                return agent::ToolResult {
-                    ok: false,
-                    name: "create_file".into(),
-                    summary: format!("create_file {rel}: escapes workspace root"),
-                    content: "error: path escapes workspace root".into(),
-                    proposal: None,
-                };
-            }
-            let Some(name) = joined.file_name() else {
-                return agent::ToolResult {
-                    ok: false,
-                    name: "create_file".into(),
-                    summary: format!("create_file {rel}: invalid path"),
-                    content: "error: invalid file path".into(),
-                    proposal: None,
-                };
-            };
-            let path = parent.join(name);
             if path.exists()
                 || self
                     .buffers
                     .iter()
-                    .any(|b| b.document.path() == Some(path.as_path()))
+                    .any(|b| b.document.path().is_some_and(|p| paths_match(p, &path)))
             {
                 return agent::ToolResult {
                     ok: false,
@@ -954,7 +875,7 @@ impl Workspace {
             let (base_text, source_note) = if let Some(buf) = self
                 .buffers
                 .iter()
-                .find(|b| b.document.path() == Some(path.as_path()))
+                .find(|b| b.document.path().is_some_and(|p| paths_match(p, &path)))
             {
                 (buf.editor.read(cx).value().to_string(), "open buffer")
             } else {
@@ -1917,17 +1838,17 @@ async fn run_command_with_approval(
 
             let root = root.to_path_buf();
             let command_for_thread = command.clone();
-            let result = std::thread::spawn(move || {
-                agent::run_command_tool(&command_for_thread, &root, agent::COMMAND_TIMEOUT)
-            })
-            .join()
-            .unwrap_or_else(|_| agent::ToolResult {
-                ok: false,
-                name: "run_command".into(),
-                summary: "command panicked".into(),
-                content: "error: command panicked".into(),
-                proposal: None,
-            });
+            let cancel_for_command = cancel.clone();
+            let result = cx
+                .background_spawn(async move {
+                    agent::run_command_tool_cancellable(
+                        &command_for_thread,
+                        &root,
+                        agent::COMMAND_TIMEOUT,
+                        Some(&cancel_for_command),
+                    )
+                })
+                .await;
 
             _ = this.update(cx, |workspace, cx| {
                 workspace.set_command_status(
@@ -2134,17 +2055,11 @@ async fn run_agent_turn(
                     let root2 = root.clone();
                     let name2 = name.clone();
                     let args2 = args.clone();
-                    let result = std::thread::spawn(move || {
-                        agent::execute_tool(&name2, &args2, &root2, show_hidden)
-                    })
-                    .join()
-                    .unwrap_or_else(|_| agent::ToolResult {
-                        ok: false,
-                        name: "tool".into(),
-                        summary: "tool panicked".into(),
-                        content: "error: tool panicked".into(),
-                        proposal: None,
-                    });
+                    let result = cx
+                        .background_spawn(async move {
+                            agent::execute_tool(&name2, &args2, &root2, show_hidden)
+                        })
+                        .await;
                     (result, None)
                 };
 
@@ -2239,17 +2154,11 @@ async fn run_agent_turn(
                 let root2 = root.clone();
                 let name2 = name.clone();
                 let args2 = args.clone();
-                let result = std::thread::spawn(move || {
-                    agent::execute_tool(&name2, &args2, &root2, show_hidden)
-                })
-                .join()
-                .unwrap_or_else(|_| agent::ToolResult {
-                    ok: false,
-                    name: "tool".into(),
-                    summary: "tool panicked".into(),
-                    content: "error: tool panicked".into(),
-                    proposal: None,
-                });
+                let result = cx
+                    .background_spawn(async move {
+                        agent::execute_tool(&name2, &args2, &root2, show_hidden)
+                    })
+                    .await;
                 (result, None)
             };
             let summary = result.summary.clone();
@@ -2338,12 +2247,18 @@ fn fit_messages_to_budget(messages: &mut Vec<ChatMessage>, budget: usize) {
     let protect_user = messages.iter().rposition(|m| m.role == "user");
     while total(messages) > budget {
         if let Some(i) = messages.iter().position(|m| m.role == "tool") {
+            // A single assistant message can own several tool results. Drain
+            // all of them together so no result is left without its call.
+            let mut end = i;
+            while end + 1 < messages.len() && messages[end + 1].role == "tool" {
+                end += 1;
+            }
             let start = if i > 1 && messages[i - 1].role == "assistant" {
                 i - 1
             } else {
                 i
             };
-            messages.drain(start..=i);
+            messages.drain(start..=end);
             continue;
         }
         let assistant = messages.iter().enumerate().find_map(|(i, m)| {
@@ -2568,6 +2483,26 @@ mod tests {
         let before = messages.len();
         fit_messages_to_budget(&mut messages, MAX_PROMPT_CHARS);
         assert_eq!(messages.len(), before);
+    }
+
+    #[test]
+    fn trimming_keeps_multi_tool_pairs_together() {
+        let mut messages = vec![
+            ChatMessage::system("system"),
+            ChatMessage::user("old request"),
+            tool_call("call_1"),
+            ChatMessage::tool_result("call_1", "a".repeat(200)),
+            ChatMessage::tool_result("call_2", "b".repeat(200)),
+            ChatMessage::user("current request"),
+        ];
+        // Room for the remaining messages, but not the tool group unless both
+        // results are removed together with the assistant call that owns them.
+        fit_messages_to_budget(&mut messages, 240);
+        assert_eq!(messages.len(), 3, "{messages:?}");
+        assert_eq!(messages[0].role, "system");
+        assert_eq!(messages[1].role, "user");
+        assert_eq!(messages[2].content.as_deref(), Some("current request"));
+        assert!(!messages.iter().any(|m| m.role == "tool"));
     }
 
     #[test]

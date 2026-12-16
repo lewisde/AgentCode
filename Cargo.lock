@@ -121,6 +121,7 @@ dependencies = [
  "gpui-kit-assets",
  "gpui-pre",
  "gpui-pre-platform",
+ "libc",
  "lsp-types",
  "notify",
  "portable-pty",

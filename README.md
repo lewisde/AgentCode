@@ -64,9 +64,9 @@ The application window will show an editor with the default theme. Open a file 
 }
 ```
 
-3. Restart AgentCode and invoke `⇧ space` for inline completions.
+3. Restart AgentCode. With AI enabled, completions and agent features use the configured endpoint.
 
-> **Tip:** The AI settings are also available via the command‑palette (`secondary‑space`) by searching for `"AI settings"`.
+> **Tip:** AI settings live in the settings panel (`secondary-,`), or open the command palette (`secondary-shift-p`) and search for "Settings".
 
 ---
 
@@ -80,8 +80,8 @@ AgentCode/
 │   ├── workspace/         # UI logic (buffers, tabs, preview, actions)
 │   ├── llm/               # HTTP LLM client & SSE parser
 │   ├── theme/             # Theme loader & palette
-│   ├── storage/           # Settings + state persistence
-│   ├── tests/             # Test harness & helper functions
+│   ├── storage.rs        # Settings + state persistence
+│   ├── kit_test/         # Test harness & helper functions
 │   └── ...                # Other modules
 ├── themes/kit/           # 20+ JSON theme files
 └── README.md             # This file
@@ -91,14 +91,31 @@ AgentCode/
 
 ## Usage
 
-* **Keyboard Shortcuts** – All core actions are bound via the `gpui_component` macro.
-  * `⇧ N` – New file
-  * `⇧ O` – Open file
-  * `⇧ S` – Save
-  * `⇧ shift‑V` – Toggle Markdown preview
-  * `⇧ -` – Quick‑Open menu (file find)
-
-  Use `⌘ ?` or `⇧ space` to open the command‑palette and search for any action.
+* **Keyboard Shortcuts** – `secondary` is Cmd on macOS and Ctrl elsewhere.
+  * `secondary N` – New file
+  * `secondary O` – Open file
+  * `secondary Shift O` – Open folder
+  * `secondary S` – Save
+  * `secondary Shift S` – Save As
+  * `secondary W` – Close tab
+  * `secondary Shift T` – Reopen closed tab
+  * `Ctrl Tab` / `Ctrl Shift Tab` – Next / previous tab
+  * `secondary P` – Quick Open (file find)
+  * `secondary Shift P` – Command palette
+  * `secondary Shift F` – Find in Files
+  * `secondary F` / `secondary H` – Find / Replace
+  * `secondary G` – Go to line
+  * `secondary Shift V` – Toggle Markdown preview
+  * `secondary Shift A` – Toggle Agent panel
+  * `secondary Shift M` – Toggle minimap
+  * `secondary Shift D` – Duplicate line
+  * `secondary /` – Toggle comment
+  * `secondary J` – Join lines
+  * `secondary B` – Build
+  * `Ctrl`/`Cmd` + backtick – Toggle terminal
+  * `secondary ,` – Settings
+  * `Alt Z` – Toggle word wrap
+  * `secondary =` / `secondary -` / `secondary 0` – Zoom in / out / reset
 
 * **Tab Colors & Themes** –
   * Open the settings panel (`⌘,` or `secondary‑,`).
@@ -107,7 +124,7 @@ AgentCode/
 
 * **LLM Assistance** –
   * Inline completions appear automatically after you finish typing a line (`completion_debounce_ms`).
-  * Use the **Agent** panel (`⇧ space`) for chat or instruction requests.
+  * Use the **Agent** panel (`secondary-shift-a`) for chat or instruction requests.
   * The current model is shown in the settings panel.
 
 ---
@@ -143,7 +160,7 @@ Run the full test suite:
 cargo test
 ```
 
-All tests run in a `gpui::TestAppContext` with a simulated window.  The test folder contains helpers such as `open_workspace`, `press`, and `settle` (debounce helper).
+UI tests run in a `gpui::TestAppContext` with a simulated window, using helpers such as `open_workspace`, `press`, and `settle` (debounce helper) in `src/workspace/tests.rs` and `src/kit_test/`. Pure unit tests cover storage, document saving, the agent sandbox, and the LLM client.
 
 ---
 
