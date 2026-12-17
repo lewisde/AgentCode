@@ -2255,6 +2255,35 @@ mod tests {
     }
 
     #[test]
+    fn summary_keeps_latest_request_when_old_turn_has_tool_calls() {
+        let (base_url, server) = serve_summary(
+            r#"{"choices":[{"message":{"role":"assistant","content":"tool summary"},"finish_reason":"stop"}]}"#,
+        );
+        let client = test_client(base_url);
+        let mut messages = vec![
+            ChatMessage::system("system"),
+            ChatMessage::user("old request"),
+            tool_call("call_1"),
+            ChatMessage::tool_result("call_1", "r".repeat(MAX_PROMPT_CHARS)),
+            ChatMessage::assistant("old answer"),
+            ChatMessage::user("current request"),
+        ];
+        futures::executor::block_on(summarize_history(&client, &mut messages));
+        assert_eq!(messages.len(), 2);
+        assert_eq!(messages[0].role, "system");
+        assert!(
+            messages[0]
+                .content
+                .as_deref()
+                .unwrap()
+                .contains("tool summary")
+        );
+        assert_eq!(messages[1].content.as_deref(), Some("current request"));
+        assert!(!messages.iter().any(|m| m.role == "tool"));
+        server.join().unwrap();
+    }
+
+    #[test]
     fn short_histories_are_not_summarized() {
         // No server is running; the helper must return before any request.
         let client = test_client("http://127.0.0.1:1/v1".into());
@@ -2279,5 +2308,18 @@ mod tests {
         assert_eq!(messages.len(), 2);
         assert_eq!(messages[0].role, "system");
         assert_eq!(messages[1].content.as_deref(), Some("current request"));
+    }
+
+    #[test]
+    fn trimming_drops_orphan_tool_result_without_leaving_broken_tail() {
+        let mut messages = vec![
+            ChatMessage::system("system"),
+            ChatMessage::tool_result("call_orphan", "x".repeat(200)),
+            ChatMessage::user("current request"),
+        ];
+        fit_messages_to_budget(&mut messages, 40);
+        assert_eq!(messages[0].role, "system");
+        assert_eq!(messages.last().unwrap().role, "user");
+        assert!(!messages.iter().any(|m| m.role == "tool"));
     }
 }

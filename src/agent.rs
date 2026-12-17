@@ -1453,12 +1453,47 @@ mod tests {
     fn create_file_tool_refuses_denied_paths() {
         let root = temp_root("create-denied");
         fs::create_dir_all(root.join(".git/hooks")).unwrap();
-        for path in [".git/hooks/pre-commit", ".env", "server.pem", "id_ed25519"] {
+        for path in [
+            ".git/hooks/pre-commit",
+            ".env",
+            "server.pem",
+            "id_ed25519",
+            "db.credentials.json",
+            "top.secret",
+        ] {
             let args = serde_json::json!({"path": path, "content": "x"}).to_string();
             let result = execute_tool("create_file", &args, &root, false);
             assert!(!result.ok, "{path} should be denied");
             assert!(result.content.contains("denied"), "{}", result.content);
         }
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn read_file_tool_truncates_long_multibyte_lines_safely() {
+        let root = temp_root("read-multibyte");
+        // 300 CJK chars = 900 bytes, so truncation cuts inside a code point
+        // unless it respects char boundaries.
+        let long = "漢".repeat(300);
+        fs::write(
+            root.join("wide.txt"),
+            format!(
+                "{long}
+"
+            ),
+        )
+        .unwrap();
+        let result = execute_tool(
+            "read_file",
+            r#"{"path":"wide.txt","start_line":1,"end_line":1}"#,
+            &root,
+            false,
+        );
+        assert!(result.ok, "{}", result.content);
+        assert!(result.content.contains('…'));
+        // The kept prefix must be valid UTF-8 and end cleanly at a char boundary.
+        let line = result.content.lines().next().unwrap_or_default();
+        assert!(line.chars().count() > 0);
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -1784,6 +1819,26 @@ two
             let slow = run_command_tool("sleep 2", &root, Duration::from_millis(100));
             assert!(!slow.ok);
             assert!(slow.content.contains("timed out"), "{}", slow.content);
+
+            let cancel = std::sync::atomic::AtomicBool::new(true);
+            let started = std::time::Instant::now();
+            let cancelled = run_command_tool_cancellable(
+                "sleep 10",
+                &root,
+                Duration::from_secs(5),
+                Some(&cancel),
+            );
+            assert!(!cancelled.ok);
+            assert!(
+                cancelled.content.contains("cancelled by the user"),
+                "{}",
+                cancelled.content
+            );
+            assert!(
+                started.elapsed() < Duration::from_secs(2),
+                "took {:?}; cancel should stop the command promptly",
+                started.elapsed()
+            );
         }
         let _ = fs::remove_dir_all(&root);
     }

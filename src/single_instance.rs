@@ -560,11 +560,22 @@ mod tests {
     use super::*;
 
     fn socket(name: &str) -> PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("agentcode-si-test-{}-{name}", std::process::id()));
+        // Keep the path short: Unix sockets fail with InvalidInput when the
+        // sockaddr path exceeds SUN_LEN (108 on Linux), and some environments
+        // point temp_dir() at a long sandbox path.
+        let base = std::env::var_os("XDG_RUNTIME_DIR")
+            .map(PathBuf::from)
+            .filter(|p| p.as_os_str().len() < 80)
+            .unwrap_or_else(|| PathBuf::from("/tmp"));
+        let dir = base.join(format!("ac-si-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        dir.join("agentcode.sock")
+        let path = dir.join("s.sock");
+        if path.as_os_str().len() >= 100 {
+            // Fall back to the shortest possible name inside the same dir.
+            return dir.join("s");
+        }
+        path
     }
 
     #[test]
