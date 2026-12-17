@@ -141,6 +141,14 @@ mod tests {
             .collect()
     }
 
+    fn path_string(parts: &[&str]) -> String {
+        parts
+            .iter()
+            .collect::<PathBuf>()
+            .to_string_lossy()
+            .into_owned()
+    }
+
     #[test]
     fn matches_in_order_ignoring_case() {
         assert!(score("wsmod", "src/workspace/mod.rs").is_some());
@@ -189,13 +197,19 @@ mod tests {
 
         assert_eq!(
             shown_list(&list_files(&root, false)),
-            ["README.md", "src/main.rs", "src/nested/deep.rs"]
+            [
+                "README.md".to_owned(),
+                path_string(&["src", "main.rs"]),
+                path_string(&["src", "nested", "deep.rs"]),
+            ]
         );
         let all = shown_list(&list_files(&root, true));
+        let node_modules_index = path_string(&["node_modules", "pkg", "index.js"]);
+        let git_prefix = format!(".git{}", std::path::MAIN_SEPARATOR);
         assert!(
-            all.iter().any(|i| i == ".env") && all.iter().any(|i| i == "node_modules/pkg/index.js")
+            all.iter().any(|i| i == ".env") && all.iter().any(|i| i == &node_modules_index)
         );
-        assert!(!all.iter().any(|file| file.starts_with(".git/")));
+        assert!(!all.iter().any(|file| file.starts_with(&git_prefix)));
     }
 
     /// A name that isn't valid UTF-8 has to survive listing as a real path, or
