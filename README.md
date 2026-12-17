@@ -6,7 +6,7 @@ A lightweight Rust‑based code editor that uses **GPUI** for its UI and a local
 > - Working prototype; not yet a full‑featured IDE.
 > - Built on Linux, macOS and Windows by CI; runtime-tested on Linux.
 > - Uses the experimental `gpui-pre` and `gpui-pre-platform` crates.
-> - Requires a local OpenAI‑compatible LLM endpoint (Ollama, LM‑Studio, etc.) with plain HTTP – no TLS or OAuth.
+> - Uses a local OpenAI‑compatible LLM endpoint (Ollama, LM‑Studio, etc.) with plain HTTP – no TLS or OAuth.
 
 ---
 
