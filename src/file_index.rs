@@ -206,9 +206,7 @@ mod tests {
         let all = shown_list(&list_files(&root, true));
         let node_modules_index = path_string(&["node_modules", "pkg", "index.js"]);
         let git_prefix = format!(".git{}", std::path::MAIN_SEPARATOR);
-        assert!(
-            all.iter().any(|i| i == ".env") && all.iter().any(|i| i == &node_modules_index)
-        );
+        assert!(all.iter().any(|i| i == ".env") && all.iter().any(|i| i == &node_modules_index));
         assert!(!all.iter().any(|file| file.starts_with(&git_prefix)));
     }
 
