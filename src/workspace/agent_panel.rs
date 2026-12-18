@@ -1937,7 +1937,74 @@ fn message_chars(message: &ChatMessage) -> usize {
 /// stay valid), then oldest assistant reasoning, then oldest other messages.
 /// The system prompt and the most recent user request are never removed.
 fn fit_messages_to_budget(messages: &mut Vec<ChatMessage>, budget: usize) {
+    fn sanitize_tool_pairs(messages: &mut Vec<ChatMessage>) {
+        // Drop orphan tool results (no preceding assistant tool_call with same id).
+        let mut changed = true;
+        while changed {
+            changed = false;
+            let mut known_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
+            let mut remove_at: Option<usize> = None;
+            for (i, m) in messages.iter().enumerate() {
+                if m.role == "assistant" {
+                    if let Some(calls) = &m.tool_calls {
+                        for c in calls {
+                            if !c.id.is_empty() {
+                                known_ids.insert(c.id.clone());
+                            }
+                        }
+                    }
+                } else if m.role == "tool" {
+                    let id = m.tool_call_id.as_deref().unwrap_or("");
+                    if id.is_empty() || !known_ids.contains(id) {
+                        remove_at = Some(i);
+                        break;
+                    }
+                }
+            }
+            if let Some(i) = remove_at {
+                messages.remove(i);
+                changed = true;
+                continue;
+            }
+            // Drop assistant tool_call messages that no longer have any matching results.
+            let mut answered_ids: std::collections::HashSet<String> =
+                std::collections::HashSet::new();
+            for m in messages.iter() {
+                if m.role == "tool"
+                    && let Some(id) = &m.tool_call_id
+                {
+                    answered_ids.insert(id.clone());
+                }
+            }
+            for (i, m) in messages.iter().enumerate() {
+                if m.role == "assistant"
+                    && let Some(calls) = &m.tool_calls
+                    && !calls.is_empty()
+                    && !calls.iter().any(|c| answered_ids.contains(&c.id))
+                {
+                    // Keep assistant text if present, but remove dangling tool_calls.
+                    // If no text either, remove the message.
+                    remove_at = Some(i);
+                    break;
+                }
+            }
+            if let Some(i) = remove_at {
+                let has_text = messages[i]
+                    .content
+                    .as_deref()
+                    .is_some_and(|t| !t.trim().is_empty());
+                if has_text {
+                    messages[i].tool_calls = None;
+                } else {
+                    messages.remove(i);
+                }
+                changed = true;
+            }
+        }
+    }
+
     let total = |messages: &Vec<ChatMessage>| -> usize { messages.iter().map(message_chars).sum() };
+    sanitize_tool_pairs(messages);
     if total(messages) <= budget {
         return;
     }
@@ -1956,6 +2023,7 @@ fn fit_messages_to_budget(messages: &mut Vec<ChatMessage>, budget: usize) {
                 i
             };
             messages.drain(start..=end);
+            sanitize_tool_pairs(messages);
             continue;
         }
         let assistant = messages.iter().enumerate().find_map(|(i, m)| {
@@ -1963,6 +2031,7 @@ fn fit_messages_to_budget(messages: &mut Vec<ChatMessage>, budget: usize) {
         });
         if let Some(i) = assistant {
             messages.remove(i);
+            sanitize_tool_pairs(messages);
             continue;
         }
         let removable = messages
@@ -1972,10 +2041,12 @@ fn fit_messages_to_budget(messages: &mut Vec<ChatMessage>, budget: usize) {
         match removable {
             Some(i) => {
                 messages.remove(i);
+                sanitize_tool_pairs(messages);
             }
             None => break,
         }
     }
+    sanitize_tool_pairs(messages);
 }
 /// Characters kept from a summarizer response, so a chatty model cannot
 /// replace one oversized history with another.
@@ -2321,5 +2392,29 @@ mod tests {
         assert_eq!(messages[0].role, "system");
         assert_eq!(messages.last().unwrap().role, "user");
         assert!(!messages.iter().any(|m| m.role == "tool"));
+    }
+
+    #[test]
+    fn trimming_drops_dangling_tool_call_without_result() {
+        let mut messages = vec![
+            ChatMessage::system("system"),
+            ChatMessage::user("current request"),
+            {
+                let mut m = ChatMessage::assistant("");
+                m.tool_calls = Some(vec![ToolCall {
+                    id: "call_1".into(),
+                    kind: "function".into(),
+                    function: FunctionCall {
+                        name: "list_files".into(),
+                        arguments: "{}".into(),
+                    },
+                }]);
+                m
+            },
+        ];
+        fit_messages_to_budget(&mut messages, MAX_PROMPT_CHARS);
+        assert!(messages.iter().all(|m| m.tool_calls.is_none()));
+        assert!(messages.iter().any(|m| m.role == "system"));
+        assert!(messages.iter().any(|m| m.role == "user"));
     }
 }

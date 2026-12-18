@@ -281,12 +281,21 @@ fn load_json<T: DeserializeOwned + Default>(path: &Path) -> T {
 }
 
 /// Renames an unparseable file to `<name>.corrupt`, keeping the user's data
-/// readable after this load replaces it with defaults.
+/// readable after this load replaces it with defaults. If a previous backup
+/// already exists, a timestamped suffix is used instead of overwriting it.
 fn keep_corrupt(path: &Path) {
     let mut backup = path.as_os_str().to_os_string();
     backup.push(".corrupt");
-    let backup = PathBuf::from(backup);
-    let _ = std::fs::remove_file(&backup);
+    let mut backup = PathBuf::from(backup);
+    if backup.exists() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let mut suffixed = backup.as_os_str().to_os_string();
+        suffixed.push(format!(".{}-{nonce}", std::process::id()));
+        backup = PathBuf::from(suffixed);
+    }
     match std::fs::rename(path, &backup) {
         Ok(()) => eprintln!(
             "agentcode: kept the unreadable file as {}",
@@ -389,6 +398,43 @@ mod tests {
             !storage.settings_path().exists(),
             "the unreadable file should be moved aside, not left to be overwritten"
         );
+    }
+
+    /// A second corrupt file must not destroy an existing backup.
+    #[test]
+    fn a_second_unreadable_settings_file_gets_a_new_backup_name() {
+        let storage = Storage::in_dir(&temp_dir("corrupt-collision"));
+        std::fs::create_dir_all(storage.config_dir()).unwrap();
+        let first_backup = storage
+            .settings_path()
+            .with_file_name("settings.json.corrupt");
+        std::fs::write(&first_backup, "first backup").unwrap();
+        write_atomic(&storage.settings_path(), "{ second bad json").unwrap();
+
+        assert_eq!(storage.load_settings(), Settings::default());
+        assert_eq!(
+            std::fs::read_to_string(&first_backup).unwrap(),
+            "first backup"
+        );
+
+        let mut backups = std::fs::read_dir(storage.config_dir())
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| {
+                path.file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.starts_with("settings.json.corrupt"))
+            })
+            .collect::<Vec<_>>();
+        backups.sort();
+        assert!(
+            backups.len() >= 2,
+            "expected original backup plus a new backup, got {backups:?}"
+        );
+        assert!(backups.iter().any(|path| path == &first_backup));
+        assert!(backups.iter().any(|path| {
+            std::fs::read_to_string(path).is_ok_and(|text| text == "{ second bad json")
+        }));
     }
 
     #[test]

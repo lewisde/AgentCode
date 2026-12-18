@@ -281,8 +281,18 @@ pub fn looks_like_tool_unsupported(err: &crate::llm::LlmError) -> bool {
 }
 
 pub fn execute_tool(name: &str, arguments: &str, root: &Path, show_hidden: bool) -> ToolResult {
-    let args: serde_json::Value =
-        serde_json::from_str(arguments).unwrap_or(serde_json::Value::Null);
+    let args: serde_json::Value = match serde_json::from_str(arguments) {
+        Ok(value) => value,
+        Err(err) => {
+            return ToolResult {
+                ok: false,
+                name: name.to_string(),
+                summary: format!("{name}: invalid tool arguments"),
+                content: format!("error: invalid tool arguments JSON: {err}"),
+                proposal: None,
+            };
+        }
+    };
     let (ok, summary, content, proposal) = match name {
         "list_files" => {
             let (ok, summary, content) = list_files_tool(&args, root, show_hidden);
@@ -1441,11 +1451,23 @@ mod tests {
 
     #[test]
     fn read_file_tool_truncates_long_multibyte_lines_without_panicking() {
-        let root = temp_root("read-multibyte");
+        let root = temp_root("read-multibyte-panics");
         fs::write(root.join("wide.txt"), "é".repeat(600)).unwrap();
         let result = execute_tool("read_file", r#"{"path":"wide.txt"}"#, &root, false);
         assert!(result.ok, "{}", result.content);
         assert!(result.content.contains('…'));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn execute_tool_reports_invalid_json_arguments() {
+        let root = temp_root("bad-json");
+        let result = execute_tool("read_file", "{not json", &root, false);
+        assert!(!result.ok);
+        assert_eq!(result.name, "read_file");
+        assert!(result.summary.contains("invalid tool arguments"));
+        assert!(result.content.contains("invalid tool arguments JSON"));
+        assert!(result.proposal.is_none());
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -1471,7 +1493,7 @@ mod tests {
 
     #[test]
     fn read_file_tool_truncates_long_multibyte_lines_safely() {
-        let root = temp_root("read-multibyte");
+        let root = temp_root("read-multibyte-safe");
         // 300 CJK chars = 900 bytes, so truncation cuts inside a code point
         // unless it respects char boundaries.
         let long = "漢".repeat(300);
